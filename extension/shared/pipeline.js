@@ -452,6 +452,58 @@ export function splitAmount(total, maxPrice) {
   return chunks;
 }
 
+/**
+ * The amount the site holds in the amount field when it won't take ours, if it's one we can
+ * submit and make up the rest of: a positive whole number below the wanted amount (the site
+ * capped it). Anything else - empty, zero, unreadable, or MORE than wanted - is null: then
+ * nothing is submitted.
+ */
+export function siteCappedAmount(actual, wanted) {
+  const s = String(actual ?? '').trim();
+  if (!s) return null;
+  const held = Number(s.replace(/[^\d.-]/g, ''));
+  const want = Number(String(wanted ?? '').replace(/[^\d.-]/g, ''));
+  if (!Number.isFinite(held) || !Number.isFinite(want)) return null;
+  const cap = Math.floor(held);
+  return cap > 0 && cap < want ? cap : null;
+}
+
+/**
+ * On-the-fly split, when the site caps a request's amount at fill time (an item cap that
+ * changed since catalog-data.js, say): the request is submitted at `cap`, and the rest of its
+ * amount becomes new requests of at most `cap` each, to be filled right after it.
+ *
+ * The submitted part keeps its requestId (its progress is the request's); remainders are
+ * `${requestId}~cap${k}`, so they're unique even if a remainder is itself capped again. They
+ * draw from the same budget source and start with no steps done.
+ *
+ * @returns {{ submitted: Object, remainders: Object[] }}
+ */
+export function splitRequestAtSiteCap(request, cap) {
+  const total = nis(request.fields.amount);
+  const submitted = { ...request, fields: { ...request.fields, amount: String(cap) }, siteCap: cap };
+  const remainders = splitAmount(total - cap, cap).map((amount, k) => ({
+    ...request,
+    requestId: `${request.requestId}~cap${k}`,
+    fields: { ...request.fields, amount: String(amount) },
+    steps: { 1: STEP_STATUS.PENDING, 2: STEP_STATUS.PENDING, 3: STEP_STATUS.PENDING },
+    siteCap: cap,
+    splitFrom: request.requestId,
+  }));
+  return { submitted, remainders };
+}
+
+/** Re-numbers splitIndex/splitCount ("חלק i/n") over one row's requests in list order, after
+ * an on-the-fly split added some. Mutates the requests in place. */
+export function renumberRowSplits(requests, rowKey) {
+  const row = requests.filter((r) => r.rowKey === rowKey);
+  row.forEach((r, i) => {
+    r.splitIndex = i;
+    r.splitCount = row.length;
+  });
+  return requests;
+}
+
 /** Marker source name for the out-of-budget remainder in a requestId. */
 export const OOB_SOURCE = 'OOB';
 
@@ -591,6 +643,49 @@ export function buildAllRequests(rows, allocation) {
     }
   }
   return [...primary, ...overflow, ...oob];
+}
+
+/**
+ * The request list for an upload (or a re-upload / re-plan of the same file).
+ *
+ * Rows already submitted ("already in": any request of the row fully done) keep their
+ * previous requests verbatim - we never re-plan submitted work. That includes requests added
+ * by an on-the-fly site-cap split (splitRequestAtSiteCap), which exist only in the previous
+ * list and could not be rebuilt from the file. Such frozen rows are excluded from
+ * re-allocation; their not-yet-done requests earmark budget so fresh rows don't grab it
+ * (done ones are already deducted on the site).
+ *
+ * Every other row is re-planned against that earmarked pool, in Excel order, keeping step
+ * progress for requests whose split is unchanged. Frozen requests come first so their
+ * positions stay stable, then the re-planned ones.
+ *
+ * @param {Array} builtRows      rows from buildRow(), in Excel order
+ * @param {Array} prevRequests   the previous session's requests for the SAME file ([] if none)
+ * @param {Object} snapshot      { [sourceName]: remaining } read from the home page
+ */
+export function planRequests(builtRows, prevRequests = [], snapshot = {}) {
+  const isDone = (r) => [1, 2, 3].every((s) => r.steps?.[s] === STEP_STATUS.FILLED);
+  const newRowKeys = new Set(builtRows.map((r) => r.rowKey));
+
+  const committedRowKeys = new Set(prevRequests.filter(isDone).map((r) => r.rowKey));
+  const frozenRequests = prevRequests.filter(
+    (req) => committedRowKeys.has(req.rowKey) && newRowKeys.has(req.rowKey)
+  );
+
+  const pool = {};
+  for (const [k, v] of Object.entries(snapshot || {})) {
+    pool[normalizeText(k)] = (pool[normalizeText(k)] || 0) + (Number(v) || 0);
+  }
+  for (const req of frozenRequests) {
+    if (isDone(req) || req.outOfBudget) continue; // done => already deducted on the site
+    const src = normalizeText(req.fields.budgetSourceSearch || '');
+    if (src && pool[src] != null) pool[src] -= nis(req.fields.amount);
+  }
+
+  const freshRows = builtRows.filter((r) => !committedRowKeys.has(r.rowKey));
+  const allocation = allocateSources(freshRows, pool);
+  const freshRequests = mergeRequestsOnReupload(prevRequests, buildAllRequests(freshRows, allocation));
+  return [...frozenRequests, ...freshRequests];
 }
 
 /** Matches rebuilt rows against the previous upload by rowKey (which is file-scoped). */

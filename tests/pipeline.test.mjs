@@ -12,6 +12,11 @@ const {
   buildAllRequests,
   allocateSources,
   splitAmount,
+  siteCappedAmount,
+  splitRequestAtSiteCap,
+  renumberRowSplits,
+  planRequests,
+  STEP_STATUS,
   collectMappingQueue,
   mergeRowsOnReupload,
   mergeRequestsOnReupload,
@@ -320,6 +325,137 @@ describe('splitAmount', () => {
   test('no/zero limit -> single chunk (no split)', () => {
     assert.deepEqual(splitAmount(900, null), [900]);
     assert.deepEqual(splitAmount(900, 0), [900]);
+  });
+});
+
+describe('siteCappedAmount (the site held a lower amount than ours)', () => {
+  test('a positive amount below the wanted one is a cap', () => {
+    assert.equal(siteCappedAmount('1500', '2200'), 1500);
+    assert.equal(siteCappedAmount('1,000', 2000), 1000);
+    assert.equal(siteCappedAmount('1000.00', '2000'), 1000);
+  });
+  test('empty, zero, equal or higher is not a cap - nothing to submit at', () => {
+    assert.equal(siteCappedAmount('', '2000'), null);
+    assert.equal(siteCappedAmount(undefined, '2000'), null);
+    assert.equal(siteCappedAmount('0', '2000'), null);
+    assert.equal(siteCappedAmount('2000', '2000'), null);
+    assert.equal(siteCappedAmount('2500', '2000'), null);
+    assert.equal(siteCappedAmount('abc', '2000'), null);
+  });
+});
+
+describe('splitRequestAtSiteCap (on-the-fly split)', () => {
+  const req = {
+    requestId: 'f::r7::SRC:0:0',
+    rowKey: 'f::r7',
+    splitIndex: 0,
+    splitCount: 1,
+    fields: { amount: '2200', budgetSourceSearch: 'SRC', firstName: 'שי' },
+    sourceLabel: 'SRC',
+    outOfBudget: false,
+    status: ROW_STATUS.READY,
+    steps: { 1: STEP_STATUS.FILLED, 2: STEP_STATUS.FILLED, 3: STEP_STATUS.PENDING },
+  };
+
+  test('submits the cap and adds the rest as one request', () => {
+    const { submitted, remainders } = splitRequestAtSiteCap(req, 1500);
+    assert.equal(submitted.requestId, req.requestId);
+    assert.equal(submitted.fields.amount, '1500');
+    assert.equal(submitted.steps, req.steps); // its progress is the request's
+    assert.equal(remainders.length, 1);
+    assert.equal(remainders[0].fields.amount, '700');
+    assert.equal(remainders[0].fields.budgetSourceSearch, 'SRC');
+    assert.equal(remainders[0].requestId, 'f::r7::SRC:0:0~cap0');
+    assert.deepEqual(remainders[0].steps, { 1: 'pending', 2: 'pending', 3: 'pending' });
+    assert.equal(req.fields.amount, '2200'); // input untouched
+  });
+
+  test('a remainder above the cap is itself split into chunks of the cap', () => {
+    const { remainders } = splitRequestAtSiteCap({ ...req, fields: { ...req.fields, amount: '4500' } }, 1000);
+    assert.deepEqual(remainders.map((r) => r.fields.amount), ['1000', '1000', '1000', '500']);
+    assert.equal(new Set(remainders.map((r) => r.requestId)).size, 4);
+  });
+
+  test('total is preserved', () => {
+    const { submitted, remainders } = splitRequestAtSiteCap(req, 1000);
+    const sum = [submitted, ...remainders].reduce((s, r) => s + Number(r.fields.amount), 0);
+    assert.equal(sum, 2200);
+  });
+
+  test('renumberRowSplits numbers only that row, in list order', () => {
+    const { submitted, remainders } = splitRequestAtSiteCap(req, 1000);
+    const other = { ...req, requestId: 'x', rowKey: 'f::r8' };
+    const list = [submitted, ...remainders, other];
+    renumberRowSplits(list, req.rowKey);
+    assert.deepEqual(list.map((r) => [r.splitIndex, r.splitCount]), [[0, 3], [1, 3], [2, 3], [0, 1]]);
+  });
+});
+
+describe('planRequests: re-uploading the same file after an on-the-fly split', () => {
+  const SRC = 'מקור תקציב לדוגמה';
+  const DONE = { 1: 'filled', 2: 'filled', 3: 'filled' };
+
+  // Row A (2200, "מיטה" cap 3500 -> one request) gets capped by the site at 1500 and split;
+  // row B (1000) is untouched.
+  function setup() {
+    const rawA = makeRawRow({ idNumber: '201430261', excelRow: 7, item: 'מיטה', amount: 2200 });
+    const rawB = makeRawRow({ idNumber: '312183692', excelRow: 8, item: 'מיטה', amount: 1000 });
+    const rows = [rawA, rawB].map((r) => buildRow(r, fullyResolvedMap(r), FILE_ID));
+    const first = planRequests(rows, [], { [SRC]: 10000 });
+    assert.deepEqual(first.map((r) => r.fields.amount), ['2200', '1000']);
+
+    // What the popup does after a capped submit: mark done + split, in one go.
+    const a = first[0];
+    a.steps = { ...DONE };
+    const { submitted, remainders } = splitRequestAtSiteCap(a, 1500);
+    const after = [submitted, ...remainders, first[1]];
+    renumberRowSplits(after, a.rowKey);
+    return { rows, after, rowKeyA: a.rowKey };
+  }
+
+  test('the split row is kept as is: the submitted 1500 (done) + the 700 remainder', () => {
+    const { rows, after, rowKeyA } = setup();
+    const re = planRequests(rows, after, { [SRC]: 10000 });
+    const a = re.filter((r) => r.rowKey === rowKeyA);
+    assert.deepEqual(a.map((r) => r.fields.amount), ['1500', '700']);
+    assert.deepEqual(a[0].steps, DONE);
+    assert.deepEqual(a[1].steps, { 1: 'pending', 2: 'pending', 3: 'pending' });
+    // not re-planned back to 2200, and no duplicate of the remainder
+    assert.equal(re.filter((r) => r.fields.amount === '2200').length, 0);
+    assert.equal(re.length, 3);
+  });
+
+  test('re-uploading again (any number of times) gives the same list', () => {
+    const { rows, after } = setup();
+    const once = planRequests(rows, after, { [SRC]: 10000 });
+    const twice = planRequests(rows, once, { [SRC]: 10000 });
+    assert.deepEqual(twice.map((r) => r.requestId), once.map((r) => r.requestId));
+    assert.deepEqual(twice.map((r) => r.fields.amount), once.map((r) => r.fields.amount));
+  });
+
+  test('a remainder already filled keeps its progress', () => {
+    const { rows, after } = setup();
+    after[1].steps = { ...DONE };
+    const re = planRequests(rows, after, { [SRC]: 10000 });
+    assert.deepEqual(re.find((r) => r.requestId === after[1].requestId).steps, DONE);
+  });
+
+  test('the unfilled remainder holds its budget, so other rows cannot take it', () => {
+    const { rows, after } = setup();
+    // 1701 left: 700 is reserved for the remainder; row B (1000) can draw 1701-700-1 = 1000 -> funded.
+    let re = planRequests(rows, after, { [SRC]: 1701 });
+    assert.equal(re.find((r) => r.rowKey === rows[1].rowKey).outOfBudget, false);
+    // 1700 left: only 999 drawable for B -> 999 funded + 1 out of budget.
+    re = planRequests(rows, after, { [SRC]: 1700 });
+    const b = re.filter((r) => r.rowKey === rows[1].rowKey);
+    assert.deepEqual(b.map((r) => [r.fields.amount, r.outOfBudget]), [['999', false], ['1', true]]);
+  });
+
+  test('an untouched row keeps its progress through a re-upload', () => {
+    const { rows, after } = setup();
+    after[2].steps = { 1: 'filled', 2: 'pending', 3: 'pending' };
+    const re = planRequests(rows, after, { [SRC]: 10000 });
+    assert.deepEqual(re.find((r) => r.rowKey === rows[1].rowKey).steps, after[2].steps);
   });
 });
 

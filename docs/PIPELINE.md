@@ -224,6 +224,41 @@ this one catches a snapshot that has gone stale since (another operator spending
 same source, a fill earlier in the same batch). A balance cell that can't be parsed never
 blocks the fill.
 
+### Amount: typed, committed, verified
+
+The amount (`#e305`) is filled last, by `fillAmountField`: focus, type it per keystroke,
+then a bubbling `focusout` - the event the site commits the field on (see `retouchField`).
+A one-shot value set with a synthetic `blur` is not enough: the page then shows our number
+while the form keeps its earlier amount and submits that (seen live as 2200 typed / 1500
+saved, 2000 typed / 1000 saved, with the log still reporting the typed amount). After
+typing, the field is read back and the fill retried up to 3 times if it shows anything else.
+
+Right before clicking "שלח", `CLICK_NEXT` reads the field once more against the request's
+amount (`expectedAmount`). If the site changed it since, it is typed again.
+
+### On-the-fly split at a site cap
+
+If after all that the field still holds a **lower** positive amount than ours, the site is
+capping it (for example an item cap raised or lowered since `catalog-data.js`).
+`siteCappedAmount` says so, and the request is submitted at that cap. Once it's in,
+`splitRequestAtSiteCap` turns the rest into new requests of at most the cap each (same row,
+same budget source, ids `${requestId}~cap${k}`). They're inserted into the same request list
+right after the current one, so a running batch fills them next. Example: 2200 wanted, site
+holds 1500 → 1500 is submitted and a 700 request is added. This works whether the cap shows
+at fill time or only in the last check before "שלח". An empty, zero or *higher* amount is
+not a cap: then nothing is submitted and stage 3 fails with both amounts in the log.
+
+Marking the capped request done and inserting its remainders is a single save, so a panel
+closed mid-way can't leave one without the other. A running batch fills the remainders it
+created even when its filter (e.g. "רק שנכשלו") wouldn't match a fresh pending request.
+
+**Re-uploading the same file** (`planRequests`): a row with any submitted request is never
+re-planned - all its requests, including on-the-fly remainders and their progress, are kept
+verbatim, and its unfilled ones keep their amount reserved from the budget pool. So a split
+row comes back as e.g. 1500 (done) + 700 (pending), not 2200, however many times the file is
+loaded. (A *different* file name is a different file: loading it asks to confirm and starts
+over, re-planning everything - including rows already submitted.)
+
 The supplier lookup still uses the search path - its modal search works.
 
 ## Catalog: item existence, prices, and splitting
