@@ -645,6 +645,49 @@ export function buildAllRequests(rows, allocation) {
   return [...primary, ...overflow, ...oob];
 }
 
+/**
+ * The request list for an upload (or a re-upload / re-plan of the same file).
+ *
+ * Rows already submitted ("already in": any request of the row fully done) keep their
+ * previous requests verbatim - we never re-plan submitted work. That includes requests added
+ * by an on-the-fly site-cap split (splitRequestAtSiteCap), which exist only in the previous
+ * list and could not be rebuilt from the file. Such frozen rows are excluded from
+ * re-allocation; their not-yet-done requests earmark budget so fresh rows don't grab it
+ * (done ones are already deducted on the site).
+ *
+ * Every other row is re-planned against that earmarked pool, in Excel order, keeping step
+ * progress for requests whose split is unchanged. Frozen requests come first so their
+ * positions stay stable, then the re-planned ones.
+ *
+ * @param {Array} builtRows      rows from buildRow(), in Excel order
+ * @param {Array} prevRequests   the previous session's requests for the SAME file ([] if none)
+ * @param {Object} snapshot      { [sourceName]: remaining } read from the home page
+ */
+export function planRequests(builtRows, prevRequests = [], snapshot = {}) {
+  const isDone = (r) => [1, 2, 3].every((s) => r.steps?.[s] === STEP_STATUS.FILLED);
+  const newRowKeys = new Set(builtRows.map((r) => r.rowKey));
+
+  const committedRowKeys = new Set(prevRequests.filter(isDone).map((r) => r.rowKey));
+  const frozenRequests = prevRequests.filter(
+    (req) => committedRowKeys.has(req.rowKey) && newRowKeys.has(req.rowKey)
+  );
+
+  const pool = {};
+  for (const [k, v] of Object.entries(snapshot || {})) {
+    pool[normalizeText(k)] = (pool[normalizeText(k)] || 0) + (Number(v) || 0);
+  }
+  for (const req of frozenRequests) {
+    if (isDone(req) || req.outOfBudget) continue; // done => already deducted on the site
+    const src = normalizeText(req.fields.budgetSourceSearch || '');
+    if (src && pool[src] != null) pool[src] -= nis(req.fields.amount);
+  }
+
+  const freshRows = builtRows.filter((r) => !committedRowKeys.has(r.rowKey));
+  const allocation = allocateSources(freshRows, pool);
+  const freshRequests = mergeRequestsOnReupload(prevRequests, buildAllRequests(freshRows, allocation));
+  return [...frozenRequests, ...freshRequests];
+}
+
 /** Matches rebuilt rows against the previous upload by rowKey (which is file-scoped). */
 export function mergeRowsOnReupload(existingRows, newBuiltRows) {
   const newKeys = new Set(newBuiltRows.map((r) => r.rowKey));

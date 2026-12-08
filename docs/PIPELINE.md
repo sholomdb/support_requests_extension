@@ -248,6 +248,17 @@ holds 1500 → 1500 is submitted and a 700 request is added. This works whether 
 at fill time or only in the last check before "שלח". An empty, zero or *higher* amount is
 not a cap: then nothing is submitted and stage 3 fails with both amounts in the log.
 
+Marking the capped request done and inserting its remainders is a single save, so a panel
+closed mid-way can't leave one without the other. A running batch fills the remainders it
+created even when its filter (e.g. "רק שנכשלו") wouldn't match a fresh pending request.
+
+**Re-uploading the same file** (`planRequests`): a row with any submitted request is never
+re-planned - all its requests, including on-the-fly remainders and their progress, are kept
+verbatim, and its unfilled ones keep their amount reserved from the budget pool. So a split
+row comes back as e.g. 1500 (done) + 700 (pending), not 2200, however many times the file is
+loaded. (A *different* file name is a different file: loading it asks to confirm and starts
+over, re-planning everything - including rows already submitted.)
+
 The supplier lookup still uses the search path - its modal search works.
 
 ## Catalog: item existence, prices, and splitting

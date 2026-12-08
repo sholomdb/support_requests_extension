@@ -12,10 +12,8 @@ import { formatCurrency, normalizeText, normalizeCity } from '../shared/utils.js
 import {
   collectMappingQueue,
   buildRow,
-  buildAllRequests,
-  allocateSources,
   mergeRowsOnReupload,
-  mergeRequestsOnReupload,
+  planRequests,
   siteCappedAmount,
   splitRequestAtSiteCap,
   renumberRowSplits,
@@ -36,6 +34,9 @@ let currentStep = 1;
 let automationRunning = false;
 let stopRequested = false;
 let rowFilter = 'all';
+// Requests an on-the-fly site-cap split added during the running batch: filled in that same
+// run even when the active filter (e.g. "רק שנכשלו") wouldn't match a fresh pending request.
+const addedDuringRun = new Set();
 
 /** A request can be filled if its data is complete. Out-of-budget rows ARE fillable on
  * demand ("מלא בקשה") - only unresolved/invalid rows (missing data) are blocked. */
@@ -250,43 +251,10 @@ async function finalizeUpload(parsed, fileId, previousSession) {
 
   const sameFile = previousSession?.parsedFile?.fileId === fileId;
   const prevRequests = (sameFile && previousSession?.requests) || [];
-  const newRowKeys = new Set(builtRows.map((r) => r.rowKey));
-
-  // Rows already submitted ("already in") keep their previous split verbatim - we never
-  // re-plan submitted work. They're frozen, excluded from re-allocation, and their budget
-  // is already spent on the site (so not re-counted); any unfinished chunks of a frozen row
-  // earmark budget below so fresh rows don't grab it.
-  const committedRowKeys = new Set();
-  for (const req of prevRequests) {
-    if (isRequestDone(req)) committedRowKeys.add(req.rowKey);
-  }
-  const frozenRequests = prevRequests.filter(
-    (req) => committedRowKeys.has(req.rowKey) && newRowKeys.has(req.rowKey)
-  );
-
-  // Current per-source remaining (as read from the home page), minus budget earmarked for
-  // frozen rows' not-yet-submitted chunks.
+  // Current per-source remaining (as read from the home page). planRequests keeps already
+  // submitted rows verbatim (incl. on-the-fly site-cap splits) and re-plans only the rest.
   const remainingSnapshot = await getBudgetSourceRemaining();
-  const pool = {};
-  for (const [k, v] of Object.entries(remainingSnapshot)) {
-    pool[normalizeText(k)] = (pool[normalizeText(k)] || 0) + (Number(v) || 0);
-  }
-  for (const req of frozenRequests) {
-    if (isRequestDone(req) || req.outOfBudget) continue; // done => already deducted on the site
-    const src = normalizeText(req.fields.budgetSourceSearch || '');
-    if (src && pool[src] != null) pool[src] -= Math.round(Number(req.fields.amount) || 0);
-  }
-
-  // Re-plan only the rows without submitted work, against the earmarked pool. builtRows are
-  // in Excel order (the allocator's consumption order).
-  const freshRows = builtRows.filter((r) => !committedRowKeys.has(r.rowKey));
-  const allocation = allocateSources(freshRows, pool);
-  let freshRequests = buildAllRequests(freshRows, allocation);
-  // Preserve partial (not-yet-submitted) step progress for fresh rows whose split is unchanged.
-  freshRequests = mergeRequestsOnReupload(prevRequests, freshRequests);
-
-  // Frozen (already-submitted) rows first so their positions stay stable, then the re-planned rows.
-  const requests = [...frozenRequests, ...freshRequests];
+  const requests = planRequests(builtRows, prevRequests, remainingSnapshot);
 
   let droppedCount = 0;
   if (previousSession?.parsedFile?.rows) {
@@ -1168,12 +1136,15 @@ async function advanceStep(step, fieldsOk, request, { submitAmount = null } = {}
   }
 
   const outcome = await waitForStageOutcome(expected, waitMs, stageOpts);
-  const passed = await finishStage(step, request, outcome, expected, `הדף לא עבר ל-${NEXT_PAGE_LABEL[expected]} אחרי הלחיצה`);
-  // Submitted at a site-capped amount: the rest of the request becomes new requests.
-  if (passed && step === 3 && Number(amount) < Number(request.fields?.amount)) {
+  // Submitted at a site-capped amount: the rest of the request becomes new requests. Marking
+  // it done and adding those requests is ONE save - saved apart, a closed panel in between
+  // could leave it "done" at the full amount with the remainder lost (or the reverse: the
+  // remainder added but the capped part not done, and re-run).
+  if (outcome.navigated && step === 3 && Number(amount) < Number(request.fields?.amount)) {
+    request.steps[3] = STEP_STATUS.FILLED;
     await splitAfterSiteCap(request, Number(amount));
   }
-  return passed;
+  return finishStage(step, request, outcome, expected, `הדף לא עבר ל-${NEXT_PAGE_LABEL[expected]} אחרי הלחיצה`);
 }
 
 /** Step 3: if the amount field held a lower amount than ours after every retry (the site
@@ -1197,6 +1168,7 @@ async function splitAfterSiteCap(request, cap) {
   if (idx < 0) return;
   const { submitted, remainders } = splitRequestAtSiteCap(session.requests[idx], cap);
   session.requests.splice(idx, 1, submitted, ...remainders);
+  remainders.forEach((r) => addedDuringRun.add(r.requestId));
   renumberRowSplits(session.requests, request.rowKey);
   await saveSession(session);
   const rest = remainders.reduce((sum, r) => sum + Number(r.fields.amount), 0);
@@ -1447,6 +1419,7 @@ async function runFillFromCurrent() {
     return;
   }
   stopRequested = false;
+  addedDuringRun.clear();
   setAutomationRunning(true, true);
   try {
     const filterLabels = {
@@ -1460,7 +1433,8 @@ async function runFillFromCurrent() {
     for (let i = start; i < session.requests.length; i++) {
       if (stopRequested) break;
       // Respect the row-list filter - the batch only runs on requests it matches.
-      if (!matchesFilter(session.requests[i])) continue;
+      const req = session.requests[i];
+      if (!matchesFilter(req) && !addedDuringRun.has(req.requestId)) continue;
       // Out-of-budget requests are only filled on demand via "מלא בקשה", never in the batch.
       if (session.requests[i].status === ROW_STATUS.OUT_OF_BUDGET) {
         log(`בקשה ${i + 1} חורגת מתקציב – מדלג בריצת אצווה`);
