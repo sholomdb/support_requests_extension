@@ -1130,7 +1130,23 @@ async function advanceStep(step, fieldsOk, request) {
   }
 
   // MUTAV / WhoHowM: click next/submit, then require the page to change.
-  const clickRes = await sendToContent({ type: 'CLICK_NEXT', step, selectors: settings.selectors });
+  const clickRes = await sendToContent({
+    type: 'CLICK_NEXT',
+    step,
+    selectors: settings.selectors,
+    // WhoHowM: the content script re-checks the amount on the page against this right
+    // before clicking "שלח", and refuses to submit a different amount.
+    expectedAmount: step === 3 ? request.fields?.amount : undefined,
+  });
+  if (clickRes?.amountMismatch) {
+    await setStepStatus(session, request.requestId, step, STEP_STATUS.FAILED);
+    log(
+      `שלב ${step} נכשל – הסכום באתר (${clickRes.actual || 'ריק'}) שונה מהסכום לבקשה ` +
+        `(${clickRes.expected}) – הבקשה לא נשלחה`
+    );
+    return false;
+  }
+  if (clickRes?.amountRefilled) log(`  ↻ הסכום השתנה באתר לפני השליחה – הוקלד שוב (${request.fields?.amount})`);
   if (!clickRes?.ok) {
     await setStepStatus(session, request.requestId, step, STEP_STATUS.FAILED);
     log(`שלב ${step} נכשל – כפתור ${step === 1 ? 'הבא' : 'שליחה'} לא נמצא`);

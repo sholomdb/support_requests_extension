@@ -276,6 +276,49 @@ async function retouchField(selector) {
   return true;
 }
 
+/** Compares an amount as the field shows it ("2,000", "2000.00", "2000") with the wanted
+ * one by number, not text. An empty field never matches. */
+function sameAmount(actual, expected) {
+  const a = String(actual ?? '').trim();
+  if (!a) return false;
+  const toNum = (s) => Number(String(s ?? '').replace(/[^\d.-]/g, ''));
+  const n = toNum(a);
+  return Number.isFinite(n) && n === toNum(expected);
+}
+
+/** Fills the WhoHowM amount (#e305) the way a person does, then checks it held.
+ * A one-shot setNativeValue with a synthetic `blur` is NOT enough here: the site commits the
+ * field from a bubbling `focusout` (see retouchField), so the page could show our number
+ * while the form kept its earlier amount and submitted that (seen live: 2200 typed, 1500
+ * saved; 2000 typed, 1000 saved). So: focus, type per keystroke, focusout, let the site
+ * settle, read the field back - and retry when the site shows anything else. */
+async function fillAmountField(selector, value, { attempts = 3, settleMs = 400 } = {}) {
+  const expected = String(value ?? '').trim();
+  if (!expected) return { field: selector, ok: false, reason: 'empty value' };
+  let actual = '';
+  for (let i = 1; i <= attempts; i++) {
+    const input = findMuiFieldInput(selector)?.input;
+    if (!input) return { field: selector, ok: false, value: expected, reason: 'element not found' };
+    input.focus?.();
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await typeIntoMuiInput(input, expected);
+    input.blur?.();
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await sleep(settleMs);
+    actual = readFieldValue(selector);
+    if (sameAmount(actual, expected)) {
+      return { field: selector, ok: true, value: expected, verified: true, attempts: i };
+    }
+  }
+  return {
+    field: selector,
+    ok: false,
+    value: expected,
+    actual,
+    reason: `באתר מופיע ${actual || 'ריק'} במקום ${expected}`,
+  };
+}
+
 async function clickButton(selector) {
   const el = querySelector(selector);
   if (!el) return false;
@@ -1765,7 +1808,7 @@ async function fillWhoHowMPage(prepared, selectors, delayMs, searchWaitMs) {
   }
 
   if (s.amount && prepared.amount) {
-    results.push({ ...(await fillField(s.amount, prepared.amount)), label: 'סכום' });
+    results.push({ ...(await fillAmountField(s.amount, prepared.amount)), label: 'סכום' });
   }
 
   return buildStepResult(3, 'WhoHowM', results);
@@ -1931,10 +1974,25 @@ async function handleMessage(message) {
     const { step, selectors } = message;
     const page = getPageType();
     let selector = '';
+    let amountRefilled = false;
     if (page === 'mutav' || step === 1) selector = selectors.step1?.nextButton;
-    else if (page === 'whohowm' || step === 3) selector = selectors.step4?.submitButton;
+    else if (page === 'whohowm' || step === 3) {
+      selector = selectors.step4?.submitButton;
+      // Last check before the request is created: the amount on the page must be the one
+      // we mean to submit. If the site changed it since the fill, type it again once; if it
+      // still won't hold, don't submit at all.
+      const amountSel = selectors.step4?.amount;
+      const expected = String(message.expectedAmount ?? '').trim();
+      if (amountSel && expected && !sameAmount(readFieldValue(amountSel), expected)) {
+        const refill = await fillAmountField(amountSel, expected);
+        if (!refill.ok) {
+          return { ok: false, page, amountMismatch: true, actual: refill.actual ?? '', expected };
+        }
+        amountRefilled = true;
+      }
+    }
     const clicked = await clickButton(selector);
-    return { ok: clicked, page };
+    return { ok: clicked, page, amountRefilled };
   }
 
   if (message.type === 'START_NEW_RECORD') {

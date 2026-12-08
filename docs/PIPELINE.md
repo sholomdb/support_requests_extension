@@ -224,6 +224,19 @@ this one catches a snapshot that has gone stale since (another operator spending
 same source, a fill earlier in the same batch). A balance cell that can't be parsed never
 blocks the fill.
 
+### Amount: typed, committed, verified
+
+The amount (`#e305`) is filled last, by `fillAmountField`: focus, type it per keystroke,
+then a bubbling `focusout` - the event the site commits the field on (see `retouchField`).
+A one-shot value set with a synthetic `blur` is not enough: the page then shows our number
+while the form keeps its earlier amount and submits that (seen live as 2200 typed / 1500
+saved, 2000 typed / 1000 saved, with the log still reporting the typed amount). After
+typing, the field is read back and the fill retried up to 3 times if it shows anything else.
+
+Right before clicking "שלח", `CLICK_NEXT` reads the field once more against the request's
+amount (`expectedAmount`). If the site changed it since, it is typed again; if it still
+won't hold, nothing is submitted and stage 3 fails with both amounts in the log.
+
 The supplier lookup still uses the search path - its modal search works.
 
 ## Catalog: item existence, prices, and splitting
