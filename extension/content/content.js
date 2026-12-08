@@ -1808,7 +1808,9 @@ async function fillWhoHowMPage(prepared, selectors, delayMs, searchWaitMs) {
   }
 
   if (s.amount && prepared.amount) {
-    results.push({ ...(await fillAmountField(s.amount, prepared.amount)), label: 'סכום' });
+    // field 'amount' + `actual` let the popup see a site cap (the field held a lower amount)
+    // and submit at it, splitting the rest into new requests (see popup advanceStep).
+    results.push({ ...(await fillAmountField(s.amount, prepared.amount)), field: 'amount', label: 'סכום' });
   }
 
   return buildStepResult(3, 'WhoHowM', results);

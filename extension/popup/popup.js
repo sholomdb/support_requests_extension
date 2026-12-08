@@ -16,6 +16,9 @@ import {
   allocateSources,
   mergeRowsOnReupload,
   mergeRequestsOnReupload,
+  siteCappedAmount,
+  splitRequestAtSiteCap,
+  renumberRowSplits,
   fileIdOf,
   ROW_STATUS,
   STEP_STATUS,
@@ -1037,6 +1040,8 @@ async function fillCurrentStep(stepOverride) {
     };
 
     let fieldsOk = false;
+    // WhoHowM: the amount to submit - the request's, unless the site capped it (then lower).
+    let submitAmount = null;
     if (step === 1) {
       log('ממלא ת.ז. ולוחץ על חיפוש…');
       const idResult = await sendToContent({ ...fillPayload, phase: 'id' });
@@ -1073,6 +1078,7 @@ async function fillCurrentStep(stepOverride) {
     } else {
       const result = await sendToContent(fillPayload);
       logFillResult(result, step);
+      if (step === 3) submitAmount = acceptSiteCap(result, request);
       fieldsOk = allFieldsOk(result);
     }
 
@@ -1092,7 +1098,7 @@ async function fillCurrentStep(stepOverride) {
       }
     }
 
-    await advanceStep(step, fieldsOk, request);
+    await advanceStep(step, fieldsOk, request, { submitAmount });
   } catch (err) {
     log(`שגיאה: ${err.message}. ודא שלשונית האתר היא הלשונית הפעילה.`);
   } finally {
@@ -1106,7 +1112,7 @@ async function fillCurrentStep(stepOverride) {
  * action (next/submit button, or nothing for CATALOG where the item click already
  * navigated), confirms the page actually moved to the expected next page, and only
  * then marks the stage FILLED. Anything short of that marks it FAILED. */
-async function advanceStep(step, fieldsOk, request) {
+async function advanceStep(step, fieldsOk, request, { submitAmount = null } = {}) {
   request = request || session.requests[session.currentIndex];
   const expected = EXPECTED_NEXT_PAGE[step];
 
@@ -1130,14 +1136,22 @@ async function advanceStep(step, fieldsOk, request) {
   }
 
   // MUTAV / WhoHowM: click next/submit, then require the page to change.
-  const clickRes = await sendToContent({
-    type: 'CLICK_NEXT',
-    step,
-    selectors: settings.selectors,
-    // WhoHowM: the content script re-checks the amount on the page against this right
-    // before clicking "שלח", and refuses to submit a different amount.
-    expectedAmount: step === 3 ? request.fields?.amount : undefined,
-  });
+  // WhoHowM: the content script re-checks the amount on the page against this right before
+  // clicking "שלח", types it again if the site changed it, and refuses to submit a different one.
+  let amount = step === 3 ? String(submitAmount ?? request.fields?.amount ?? '') : undefined;
+  const clickNext = () =>
+    sendToContent({ type: 'CLICK_NEXT', step, selectors: settings.selectors, expectedAmount: amount });
+  let clickRes = await clickNext();
+  if (clickRes?.amountMismatch) {
+    // The site lowered the amount only now (after the fill): same as a fill-time cap -
+    // submit at it, and make up the rest with new requests once this one is in.
+    const cap = siteCappedAmount(clickRes.actual, amount);
+    if (cap) {
+      log(`  ✂ האתר מגביל את הסכום ל-${cap} ₪ (במקום ${amount}) – שולח ${cap} ומפצל את היתרה`);
+      amount = String(cap);
+      clickRes = await clickNext();
+    }
+  }
   if (clickRes?.amountMismatch) {
     await setStepStatus(session, request.requestId, step, STEP_STATUS.FAILED);
     log(
@@ -1146,7 +1160,7 @@ async function advanceStep(step, fieldsOk, request) {
     );
     return false;
   }
-  if (clickRes?.amountRefilled) log(`  ↻ הסכום השתנה באתר לפני השליחה – הוקלד שוב (${request.fields?.amount})`);
+  if (clickRes?.amountRefilled) log(`  ↻ הסכום השתנה באתר לפני השליחה – הוקלד שוב (${amount})`);
   if (!clickRes?.ok) {
     await setStepStatus(session, request.requestId, step, STEP_STATUS.FAILED);
     log(`שלב ${step} נכשל – כפתור ${step === 1 ? 'הבא' : 'שליחה'} לא נמצא`);
@@ -1154,7 +1168,44 @@ async function advanceStep(step, fieldsOk, request) {
   }
 
   const outcome = await waitForStageOutcome(expected, waitMs, stageOpts);
-  return finishStage(step, request, outcome, expected, `הדף לא עבר ל-${NEXT_PAGE_LABEL[expected]} אחרי הלחיצה`);
+  const passed = await finishStage(step, request, outcome, expected, `הדף לא עבר ל-${NEXT_PAGE_LABEL[expected]} אחרי הלחיצה`);
+  // Submitted at a site-capped amount: the rest of the request becomes new requests.
+  if (passed && step === 3 && Number(amount) < Number(request.fields?.amount)) {
+    await splitAfterSiteCap(request, Number(amount));
+  }
+  return passed;
+}
+
+/** Step 3: if the amount field held a lower amount than ours after every retry (the site
+ * capped it), accept that field and return the cap to submit at; otherwise null and the
+ * amount failure stands (nothing is submitted). Mutates the amount result to ok. */
+function acceptSiteCap(result, request) {
+  const amt = result?.results?.find((r) => r.field === 'amount');
+  if (!amt || amt.ok) return null;
+  const cap = siteCappedAmount(amt.actual, request.fields?.amount);
+  if (!cap) return null;
+  amt.ok = true;
+  log(`  ✂ האתר מגביל את הסכום ל-${cap} ₪ (במקום ${request.fields.amount}) – שולח ${cap} ומפצל את היתרה`);
+  return cap;
+}
+
+/** On-the-fly split: the request at `request.requestId` went in at `cap`; replace it with its
+ * submitted part and insert the remainder requests right after it, so the batch (which walks
+ * session.requests by index) fills them next. */
+async function splitAfterSiteCap(request, cap) {
+  const idx = session.requests.findIndex((r) => r.requestId === request.requestId);
+  if (idx < 0) return;
+  const { submitted, remainders } = splitRequestAtSiteCap(session.requests[idx], cap);
+  session.requests.splice(idx, 1, submitted, ...remainders);
+  renumberRowSplits(session.requests, request.rowKey);
+  await saveSession(session);
+  const rest = remainders.reduce((sum, r) => sum + Number(r.fields.amount), 0);
+  log(
+    `✂ פוצל: נשלחו ${cap} ₪, נוספו ${remainders.length} בקשות ליתרה של ${rest} ₪ ` +
+      `(${remainders.map((r) => r.fields.amount).join(' + ')}) – מיד אחרי הבקשה הנוכחית`
+  );
+  renderRowList();
+  updateProgress();
 }
 
 /** Marks a stage FILLED/FAILED from a waitForStageOutcome result - an error popup or a

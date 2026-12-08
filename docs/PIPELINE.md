@@ -234,8 +234,19 @@ saved, 2000 typed / 1000 saved, with the log still reporting the typed amount). 
 typing, the field is read back and the fill retried up to 3 times if it shows anything else.
 
 Right before clicking "שלח", `CLICK_NEXT` reads the field once more against the request's
-amount (`expectedAmount`). If the site changed it since, it is typed again; if it still
-won't hold, nothing is submitted and stage 3 fails with both amounts in the log.
+amount (`expectedAmount`). If the site changed it since, it is typed again.
+
+### On-the-fly split at a site cap
+
+If after all that the field still holds a **lower** positive amount than ours, the site is
+capping it (for example an item cap raised or lowered since `catalog-data.js`).
+`siteCappedAmount` says so, and the request is submitted at that cap. Once it's in,
+`splitRequestAtSiteCap` turns the rest into new requests of at most the cap each (same row,
+same budget source, ids `${requestId}~cap${k}`). They're inserted into the same request list
+right after the current one, so a running batch fills them next. Example: 2200 wanted, site
+holds 1500 → 1500 is submitted and a 700 request is added. This works whether the cap shows
+at fill time or only in the last check before "שלח". An empty, zero or *higher* amount is
+not a cap: then nothing is submitted and stage 3 fails with both amounts in the log.
 
 The supplier lookup still uses the search path - its modal search works.
 

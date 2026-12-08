@@ -452,6 +452,58 @@ export function splitAmount(total, maxPrice) {
   return chunks;
 }
 
+/**
+ * The amount the site holds in the amount field when it won't take ours, if it's one we can
+ * submit and make up the rest of: a positive whole number below the wanted amount (the site
+ * capped it). Anything else - empty, zero, unreadable, or MORE than wanted - is null: then
+ * nothing is submitted.
+ */
+export function siteCappedAmount(actual, wanted) {
+  const s = String(actual ?? '').trim();
+  if (!s) return null;
+  const held = Number(s.replace(/[^\d.-]/g, ''));
+  const want = Number(String(wanted ?? '').replace(/[^\d.-]/g, ''));
+  if (!Number.isFinite(held) || !Number.isFinite(want)) return null;
+  const cap = Math.floor(held);
+  return cap > 0 && cap < want ? cap : null;
+}
+
+/**
+ * On-the-fly split, when the site caps a request's amount at fill time (an item cap that
+ * changed since catalog-data.js, say): the request is submitted at `cap`, and the rest of its
+ * amount becomes new requests of at most `cap` each, to be filled right after it.
+ *
+ * The submitted part keeps its requestId (its progress is the request's); remainders are
+ * `${requestId}~cap${k}`, so they're unique even if a remainder is itself capped again. They
+ * draw from the same budget source and start with no steps done.
+ *
+ * @returns {{ submitted: Object, remainders: Object[] }}
+ */
+export function splitRequestAtSiteCap(request, cap) {
+  const total = nis(request.fields.amount);
+  const submitted = { ...request, fields: { ...request.fields, amount: String(cap) }, siteCap: cap };
+  const remainders = splitAmount(total - cap, cap).map((amount, k) => ({
+    ...request,
+    requestId: `${request.requestId}~cap${k}`,
+    fields: { ...request.fields, amount: String(amount) },
+    steps: { 1: STEP_STATUS.PENDING, 2: STEP_STATUS.PENDING, 3: STEP_STATUS.PENDING },
+    siteCap: cap,
+    splitFrom: request.requestId,
+  }));
+  return { submitted, remainders };
+}
+
+/** Re-numbers splitIndex/splitCount ("חלק i/n") over one row's requests in list order, after
+ * an on-the-fly split added some. Mutates the requests in place. */
+export function renumberRowSplits(requests, rowKey) {
+  const row = requests.filter((r) => r.rowKey === rowKey);
+  row.forEach((r, i) => {
+    r.splitIndex = i;
+    r.splitCount = row.length;
+  });
+  return requests;
+}
+
 /** Marker source name for the out-of-budget remainder in a requestId. */
 export const OOB_SOURCE = 'OOB';
 
