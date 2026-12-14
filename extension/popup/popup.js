@@ -37,6 +37,7 @@ import {
   RECON_STATUS,
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
+import { canPickFileHandle, pickExcelFileHandle, saveFileHandle, loadFileHandle, ensureReadPermission } from '../shared/file-handle.js';
 import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
@@ -178,10 +179,14 @@ async function init() {
   });
 
   $('fileInput').addEventListener('change', handleFileUpload);
-  $('loadAnotherFileBtn').addEventListener('click', () => $('fileInput').click());
+  $('uploadLabel').addEventListener('click', (e) => {
+    if (!canPickFileHandle()) return; // the hidden <input type=file> opens as before
+    e.preventDefault();
+    chooseExcelFile();
+  });
+  $('loadAnotherFileBtn').addEventListener('click', chooseExcelFile);
+  $('refreshBtn').addEventListener('click', refreshAll);
   $('loginBtn').addEventListener('click', loginToSite);
-  $('readBalancesBtn').addEventListener('click', readBudgetSourceBalances);
-  $('refreshCatalogsBtn').addEventListener('click', refreshCatalogsNow);
   // A list read left over from a panel that was closed mid-way: take its hook out.
   unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
@@ -191,7 +196,6 @@ async function init() {
   $('cancelMappingBtn').addEventListener('click', skipMappingAndContinue);
   $('mappingSiteValue').addEventListener('change', onMappingSiteValueChange);
   $('mappingAddSourceBtn').addEventListener('click', addSourceToList);
-  $('fixMappingsBtn').addEventListener('click', fixMappings);
   $('downloadLogBtn').addEventListener('click', downloadLog);
   $('reconcileSiteBtn').addEventListener('click', reconcileFromSite);
   $('closeReconcileBtn').addEventListener('click', () => $('reconcileSection').classList.add('hidden'));
@@ -255,7 +259,7 @@ async function withAccountCity(rows, { quiet = false } = {}) {
   const filled = fillEmptyCity(rows, city);
   const stillEmpty = filled.filter((r) => !normalizeText(r.city)).length;
   if (stillEmpty && !quiet) {
-    log(`⚠ ${stillEmpty} שורות ללא עיר ועיר החשבון לא זוהתה – קרא יתרות מדף הבית (או מלא עיר באקסל)`);
+    log(`⚠ ${stillEmpty} שורות ללא עיר ועיר החשבון לא זוהתה – התחבר ולחץ "🔄 רענן" (או מלא עיר באקסל)`);
   }
   return filled;
 }
@@ -303,7 +307,7 @@ async function finalizeUpload(parsed, fileId, previousSession) {
 }
 
 /** Downloads every budget's item list + prices from the site and makes it the catalog in use
- * (runs on every file load, before the rows are validated, and from the 📚 button). Needs the
+ * (runs on every file load and "🔄 רענן", before the rows are validated). Needs the
  * 🔑 login session and an open site tab; without them - or if the site doesn't answer - the
  * last catalogs are kept. Returns how many budgets were updated. */
 async function refreshCatalogsOnLoad() {
@@ -326,33 +330,86 @@ async function refreshCatalogsOnLoad() {
   }
 }
 
-/** The 📚 button: refreshes the catalogs (e.g. after logging in, when the file was loaded
- * without a session) and re-validates the loaded file against them. */
-async function refreshCatalogsNow() {
-  const btn = $('refreshCatalogsBtn');
+async function handleFileUpload(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  // Loaded without a handle (no file picker here): 🔄 רענן will ask for the file again.
+  await loadExcelFile(file, null);
+}
+
+/** "📂 טען קובץ": picks the file with a handle that 🔄 רענן can read again later. */
+async function chooseExcelFile() {
+  if (automationRunning) return;
+  let handle = null;
+  try {
+    if (canPickFileHandle()) handle = await pickExcelFileHandle();
+    else return $('fileInput').click();
+  } catch (e) {
+    // The picker isn't available here - fall back to the plain file input.
+    return $('fileInput').click();
+  }
+  if (!handle) return; // cancelled
+  try {
+    await loadExcelFile(await handle.getFile(), handle);
+  } catch (err) {
+    alert(`שגיאה בקריאת הקובץ: ${err.message}`);
+  }
+}
+
+/**
+ * "🔄 רענן": everything a file load does, again, keeping the progress - reads the same Excel
+ * again from its place on disk (so edits to it count), takes the site tab to the home page,
+ * reads the source balances, refreshes the catalogs and asks about any missing mapping.
+ */
+async function refreshAll() {
+  if (automationRunning || !session?.parsedFile) return;
+  const btn = $('refreshBtn');
   btn.disabled = true;
   try {
-    const updated = await refreshCatalogsOnLoad();
-    if (updated && session?.parsedFile) {
-      const { queue } = await collectMappingQueue(session.parsedFile.rows, session.parsedFile.fileId, settings);
-      if (queue.length) await resolveMappingQueueInteractive(queue);
-      session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
-      showFileUI(session);
-      showCurrentRow();
-      log('השורות נבדקו מחדש מול הקטלוגים המעודכנים');
+    // Get to the file first: asking for read access only works right after the click.
+    let handle = await loadFileHandle();
+    let file = null;
+    if (handle && handle.name === session.parsedFile.fileName && (await ensureReadPermission(handle))) {
+      try {
+        file = await handle.getFile();
+      } catch (e) {
+        file = null; // moved/deleted - pick it again below
+      }
     }
-  } catch (e) {
-    log(`שגיאה בבדיקת השורות מחדש: ${e.message}`);
+    if (!file) {
+      log(`🔄 בחר את הקובץ ${session.parsedFile.fileName} – מעכשיו הרענון יקרא אותו שוב מאותו מקום`);
+      try {
+        handle = canPickFileHandle() ? await pickExcelFileHandle() : null;
+      } catch (e) {
+        handle = null;
+      }
+      if (!handle) {
+        if (!canPickFileHandle()) $('fileInput').click();
+        return;
+      }
+      file = await handle.getFile();
+    }
+
+    log('🔄 מרענן…');
+    const tab = await getFormTitanTab();
+    if (tab?.id && /\/ftproject\/ifcjaid\//i.test(tab.url || '') && pageFromTabUrl(tab.url) !== 'home') {
+      log('עובר לדף הבית…');
+      await goHome();
+    }
+    if (await loadExcelFile(file, handle)) log('🔄 הרענון הושלם');
+    await persistLog();
+  } catch (err) {
+    log(`שגיאה ברענון: ${err.message}`);
+    await persistLog();
   } finally {
     btn.disabled = false;
   }
-  await persistLog();
 }
 
-async function handleFileUpload(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-
+/** Loads (or re-loads) an Excel file: balances, catalogs, mappings, then the request table.
+ * The same file again keeps its progress. Returns true once loaded. */
+async function loadExcelFile(file, handle) {
   try {
     const buffer = await file.arrayBuffer();
     const fileId = fileIdOf(file.name);
@@ -368,10 +425,7 @@ async function handleFileUpload(e) {
             `הושלמו ${done} מתוך ${total} שורות.\n\n` +
             `לטעון "${file.name}" במקום? ההתקדמות בקובץ הנוכחי תימחק.`
         );
-        if (!ok) {
-          e.target.value = '';
-          return;
-        }
+        if (!ok) return false;
       }
       resetForNewFile();
       session = null;
@@ -396,29 +450,13 @@ async function handleFileUpload(e) {
         `⚠ ${droppedNoId.length} שורות עם שם אך ללא ת.ז. דולגו (שורות באקסל: ${droppedNoId.join(', ')})`
       );
     }
+    await saveFileHandle(handle).catch(() => {});
     await persistLog();
+    return true;
   } catch (err) {
     alert(`שגיאה בטעינת הקובץ: ${err.message}`);
-  } finally {
-    e.target.value = '';
+    return false;
   }
-}
-
-/** Re-runs mapping resolution for the currently loaded file without needing a re-upload. */
-async function fixMappings() {
-  if (!session?.parsedFile) return;
-  const { queue } = await collectMappingQueue(session.parsedFile.rows, session.parsedFile.fileId, settings);
-  if (!queue.length) {
-    log('אין מיפויים חסרים');
-    await persistLog();
-    return;
-  }
-  await resolveMappingQueueInteractive(queue);
-  session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
-  showFileUI(session);
-  showCurrentRow();
-  log('מיפויים עודכנו');
-  await persistLog();
 }
 
 function resetForNewFile() {
@@ -1075,7 +1113,7 @@ async function fillCurrentStep(stepOverride) {
     }
 
     if (!isFillable(request)) {
-      log(`שורה זו דורשת תיקון (${request.status}): ${request.errors?.[0]?.reason || 'מיפוי חסר – השתמש ב"תקן מיפויים"'}`);
+      log(`שורה זו דורשת תיקון (${request.status}): ${request.errors?.[0]?.reason || 'מיפוי חסר – לחץ "🔄 רענן"'}`);
       await persistLog();
       return;
     }
@@ -1291,28 +1329,6 @@ async function finishStage(step, request, outcome, expected, timeoutReason) {
   return false;
 }
 
-/** Reads the budget-source remaining balances from the home-page table, stores them, and
- * (if a file is loaded) re-plans the allocation so the row list reflects the fresh balances. */
-async function readBudgetSourceBalances() {
-  try {
-    if (!(await captureBalances())) {
-      await persistLog();
-      return;
-    }
-
-    if (session?.parsedFile) {
-      session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
-      showFileUI(session);
-      showCurrentRow();
-      log('התקציבים חושבו מחדש עם היתרות המעודכנות');
-    }
-    await persistLog();
-  } catch (err) {
-    log(`שגיאה בקריאת יתרות: ${err.message}`);
-    await persistLog();
-  }
-}
-
 /** Reads the balances table on the site's home page and stores it. Retries for a few
  * seconds (right after the home page loads the table may not be there yet). */
 async function captureBalances(attempts = 1) {
@@ -1338,12 +1354,12 @@ async function readBalancesOnLoad() {
   try {
     const tab = await getFormTitanTab();
     if (!tab?.id) {
-      log('⚠ יתרות המקורות לא נקראו (אין לשונית של האתר) – משתמש ביתרות הקודמות. אפשר ללחוץ "💰 קרא יתרות מקורות" אחרי ההתחברות');
+      log('⚠ יתרות המקורות לא נקראו (אין לשונית של האתר) – משתמש ביתרות הקודמות. אחרי ההתחברות לחץ "🔄 רענן"');
       return;
     }
     if (pageFromTabUrl(tab.url) !== 'home') {
       if (!/\/ftproject\/ifcjaid\//i.test(tab.url || '')) {
-        log('⚠ יתרות המקורות לא נקראו (האתר לא מחובר) – משתמש ביתרות הקודמות. אפשר ללחוץ "💰 קרא יתרות מקורות" אחרי ההתחברות');
+        log('⚠ יתרות המקורות לא נקראו (האתר לא מחובר) – משתמש ביתרות הקודמות. אחרי ההתחברות לחץ "🔄 רענן"');
         return;
       }
       log('עובר לדף הבית לקריאת יתרות המקורות…');
@@ -1481,7 +1497,7 @@ async function fillStepOneInNewRecord() {
   const request = session?.requests?.[session.currentIndex];
   if (!request) return;
   if (!isFillable(request)) {
-    log(`שורה זו דורשת תיקון (${request.status}): ${request.errors?.[0]?.reason || 'מיפוי חסר – השתמש ב"תקן מיפויים"'}`);
+    log(`שורה זו דורשת תיקון (${request.status}): ${request.errors?.[0]?.reason || 'מיפוי חסר – לחץ "🔄 רענן"'}`);
     await persistLog();
     return;
   }

@@ -205,7 +205,7 @@ async function renderBudgetBalances() {
   const entries = Object.entries(balances);
   if (!entries.length) {
     container.innerHTML =
-      '<p class="hint">אין יתרות שמורות. קרא אותן מדף הבית בכפתור "קרא יתרות מקורות" שבפופאפ.</p>';
+      '<p class="hint">אין יתרות שמורות. הן נקראות מדף הבית באתר בכל טעינת קובץ ובכפתור "🔄 רענן" שבפאנל.</p>';
     return;
   }
   for (const [name, amount] of entries) {

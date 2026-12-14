@@ -75,8 +75,9 @@ field the site left empty. Rows with a name but no ת.ז. are skipped and report
 
 "**mapped**" fields go through the batched operator-taught mapping store
 (`extension/shared/mappings.js`) — view/edit/delete them any time in the extension's
-Settings page, or use the "תקן מיפויים" button in the side panel to re-run just the
-resolution step without a re-upload.
+Settings page; the side panel's "🔄 רענן" re-reads the file (same path on disk, via the
+stored File System Access handle in `shared/file-handle.js`) and re-runs the whole load -
+home page, balances, catalogs, mapping questions - keeping the progress.
 
 ### Categories (picklists) for mapped fields
 
@@ -286,9 +287,8 @@ It needs the 🔑 login session and an open site tab. A budget whose answer pars
 all belong to it is stored in `chrome.storage.local.siteCatalogs` and overrides that budget's
 built-in list (`setCatalogOverrides`); a budget that fails - or every budget, with no session -
 keeps the last fetched (else built-in) list, and the log says so. The log lists only what
-changed (added / removed / re-priced items). The "📚 עדכן קטלוגים מהאתר" button does the same on
-demand (e.g. after logging in, when the file was loaded without a session) and re-validates the
-loaded file.
+changed (added / removed / re-priced items). "🔄 רענן" does the same on demand (e.g. after logging in,
+when the file was loaded without a session) as part of re-loading the file.
 
 **From a saved response (repo files):** to refresh a budget straight from the site, save the CATALOG item-list response (DevTools →
 Network → the `get/sfmapping` call that lists the items after choosing the budget) and run

@@ -163,7 +163,7 @@ const FIELD_PIPELINE = [
     validate: (v, raw) =>
       v ? null
       : normalizeText(raw.city) ? 'עיר לא נפתרה'
-      : 'עיר חסרה באקסל ועיר החשבון לא זוהתה – קרא יתרות מדף הבית (או מלא את העיר באקסל)',
+      : 'עיר חסרה באקסל ועיר החשבון לא זוהתה – התחבר ולחץ "🔄 רענן" (או מלא את העיר באקסל)',
   },
   {
     key: 'settlement',
@@ -406,7 +406,7 @@ export function buildRow(rawRow, resolvedMap, fileId) {
   const item = fields.itemSiteValue;
   if (budget && item) {
     if (isCatalogBudget(budget) && !budgetHasItem(budget, item)) {
-      errors.push({ field: 'item', reason: `הפריט "${item}" לא קיים בתקציב "${budget}" (אם הפריט קיים באתר – התחבר ולחץ "📚 עדכן קטלוגים מהאתר")` });
+      errors.push({ field: 'item', reason: `הפריט "${item}" לא קיים בתקציב "${budget}" (אם הפריט קיים באתר – התחבר ולחץ "🔄 רענן")` });
     }
     const catPrice = catalogMaxPrice(budget, item);
     if (catPrice != null) fields.itemMaxPrice = catPrice;

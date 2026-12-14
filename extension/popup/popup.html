@@ -16,7 +16,7 @@
   </header>
 
   <section class="card" id="uploadSection">
-    <label class="upload-btn">
+    <label class="upload-btn" id="uploadLabel">
       📂 טען קובץ אקסל
       <input type="file" id="fileInput" accept=".xlsx,.xls" hidden />
     </label>
@@ -26,7 +26,10 @@
   <section class="card hidden" id="fileInfo">
     <div class="file-info-header">
       <h2>קובץ נוכחי</h2>
-      <button class="btn" id="loadAnotherFileBtn" type="button">📂 טען קובץ אחר</button>
+      <div class="header-buttons">
+        <button class="btn primary" id="refreshBtn" type="button" title="קורא שוב את הקובץ מאותו מקום, עובר לדף הבית, קורא יתרות, מעדכן קטלוגים ושואל על מיפויים חסרים. ההתקדמות נשמרת.">🔄 רענן</button>
+        <button class="btn" id="loadAnotherFileBtn" type="button">📂 טען קובץ אחר</button>
+      </div>
     </div>
     <div class="info-row"><span>קובץ:</span><strong id="fileName"></strong></div>
     <div class="info-row"><span>עיר:</span><strong id="cityName"></strong></div>
@@ -37,9 +40,6 @@
       <strong id="loginId"></strong>
     </div>
     <p class="hint" id="pipelineStatus"></p>
-    <div class="actions">
-      <button class="btn" id="fixMappingsBtn" type="button">🔧 תקן מיפויים</button>
-    </div>
     <div class="recon-launch">
       <label for="reconcileFromDate">בדיקת התאמה – בקשות באתר מתאריך:</label>
       <input type="date" id="reconcileFromDate" />
@@ -69,8 +69,6 @@
     <p class="hint" id="pageStatus">טוען מצב דף...</p>
     <div class="actions">
       <button class="btn primary" id="loginBtn" title="התחברות לאתר עם ת.ז./סיסמה מההגדרות וקוד SMS">🔑 התחבר</button>
-      <button class="btn" id="readBalancesBtn" title="קרא מהטבלה בדף הבית">💰 קרא יתרות מקורות</button>
-      <button class="btn" id="refreshCatalogsBtn" title="הקטלוגים מתעדכנים אוטומטית בכל טעינת קובץ - הכפתור למקרה שלא היית מחובר אז">📚 עדכן קטלוגים מהאתר</button>
     </div>
   </section>
 
