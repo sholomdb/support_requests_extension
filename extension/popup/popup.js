@@ -167,6 +167,7 @@ async function init() {
   $('loadAnotherFileBtn').addEventListener('click', () => $('fileInput').click());
   $('loginBtn').addEventListener('click', loginToSite);
   $('readBalancesBtn').addEventListener('click', readBudgetSourceBalances);
+  $('refreshCatalogsBtn').addEventListener('click', refreshCatalogsNow);
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
@@ -281,8 +282,9 @@ async function finalizeUpload(parsed, fileId, previousSession) {
 }
 
 /** Downloads every budget's item list + prices from the site and makes it the catalog in use
- * (runs on every file load, before the rows are validated). Needs the 🔑 login session and an
- * open site tab; without them - or if the site doesn't answer - the last catalogs are kept. */
+ * (runs on every file load, before the rows are validated, and from the 📚 button). Needs the
+ * 🔑 login session and an open site tab; without them - or if the site doesn't answer - the
+ * last catalogs are kept. Returns how many budgets were updated. */
 async function refreshCatalogsOnLoad() {
   try {
     log('מעדכן קטלוגים מהאתר…');
@@ -296,9 +298,34 @@ async function refreshCatalogsOnLoad() {
     } else {
       log(`⚠ עודכנו ${updated} מתוך ${results.length} קטלוגים – השאר לפי העדכון הקודם`);
     }
+    return updated;
   } catch (e) {
     log(`⚠ הקטלוגים לא עודכנו מהאתר (${e.message}) – משתמש בקטלוגים מהעדכון הקודם`);
+    return 0;
   }
+}
+
+/** The 📚 button: refreshes the catalogs (e.g. after logging in, when the file was loaded
+ * without a session) and re-validates the loaded file against them. */
+async function refreshCatalogsNow() {
+  const btn = $('refreshCatalogsBtn');
+  btn.disabled = true;
+  try {
+    const updated = await refreshCatalogsOnLoad();
+    if (updated && session?.parsedFile) {
+      const { queue } = await collectMappingQueue(session.parsedFile.rows, session.parsedFile.fileId, settings);
+      if (queue.length) await resolveMappingQueueInteractive(queue);
+      session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
+      showFileUI(session);
+      showCurrentRow();
+      log('השורות נבדקו מחדש מול הקטלוגים המעודכנים');
+    }
+  } catch (e) {
+    log(`שגיאה בבדיקת השורות מחדש: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+  await persistLog();
 }
 
 async function handleFileUpload(e) {

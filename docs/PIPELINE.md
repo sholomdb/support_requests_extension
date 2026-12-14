@@ -277,7 +277,9 @@ It needs the 🔑 login session and an open site tab. A budget whose answer pars
 all belong to it is stored in `chrome.storage.local.siteCatalogs` and overrides that budget's
 built-in list (`setCatalogOverrides`); a budget that fails - or every budget, with no session -
 keeps the last fetched (else built-in) list, and the log says so. The log lists only what
-changed (added / removed / re-priced items).
+changed (added / removed / re-priced items). The "📚 עדכן קטלוגים מהאתר" button does the same on
+demand (e.g. after logging in, when the file was loaded without a session) and re-validates the
+loaded file.
 
 **From a saved response (repo files):** to refresh a budget straight from the site, save the CATALOG item-list response (DevTools →
 Network → the `get/sfmapping` call that lists the items after choosing the budget) and run
