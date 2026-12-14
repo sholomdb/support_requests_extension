@@ -6,7 +6,12 @@
  * finish. It watches the page's own fetch/XHR calls to the site and keeps each call's URL,
  * request body and response body - never its headers, which carry the login. The panel
  * drains the kept calls every second or so and picks out the one that returned the request
- * list (see shared/list-capture.js).
+ * list (see shared/list-capture.js, shared/site-list.js).
+ *
+ * "📥 בדיקת התאמה מול האתר" also leaves an instruction in this tab's sessionStorage
+ * (REWRITE_KEY, set before it opens the list page): set a field in one call's request body -
+ * the list call's "from date" - before the page sends it. rewriteBody is a copy of
+ * shared/site-list.js rewriteBody (a page script can't import it).
  */
 (() => {
   if (window.__ftListRec) return;
@@ -14,6 +19,30 @@
   const MAX_BODY = 5 * 1024 * 1024;
   const MAX_ENTRIES = 40;
   const entries = [];
+  const REWRITE_KEY = '__ftListRecRewrite';
+  let rewrite = null;
+  try {
+    rewrite = JSON.parse(sessionStorage.getItem(REWRITE_KEY) || 'null');
+  } catch (e) {
+    rewrite = null;
+  }
+
+  const rewriteBody = (body) => {
+    if (!rewrite || typeof body !== 'string' || !body.includes(`"${rewrite.elemUID}"`)) return body;
+    let json;
+    try {
+      json = JSON.parse(body);
+    } catch (e) {
+      return body;
+    }
+    const data = json && json.data;
+    if (!data || data.elemUID !== rewrite.elemUID || !data.list) return body;
+    for (const row of Object.values(data.list)) {
+      if (!row || typeof row !== 'object') continue;
+      for (const [k, v] of Object.entries(rewrite.set || {})) if (k in row) row[k] = v;
+    }
+    return JSON.stringify(json);
+  };
 
   const isSiteCall = (url) => {
     try {
@@ -58,8 +87,13 @@
     const url = typeof input === 'string' ? input : input?.url || String(input);
     if (!isSiteCall(url)) return origFetch.apply(this, arguments);
     const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
-    const requestBody = await bodyToText(init?.body);
-    const res = await origFetch.apply(this, arguments);
+    let args = arguments;
+    if (init && typeof init.body === 'string') {
+      const body = rewriteBody(init.body);
+      if (body !== init.body) args = [input, { ...init, body }];
+    }
+    const requestBody = await bodyToText(args[1]?.body);
+    const res = await origFetch.apply(this, args);
     const ctype = res.headers.get('content-type') || '';
     if (!ctype.includes('event-stream')) {
       res.clone().text().then(
@@ -81,6 +115,7 @@
   XHR.send = function (body) {
     const rec = this.__ftListRec;
     if (rec) {
+      body = rewriteBody(body);
       const bodyText = bodyToText(body);
       this.addEventListener('loadend', () => {
         let text = '';
@@ -93,6 +128,7 @@
           keep({ ts: new Date().toISOString(), page: location.href, via: 'xhr', method: rec.method, url: rec.url, status: this.status, contentType: this.getResponseHeader?.('content-type') || '', requestBody: cap(requestBody), responseBody: cap(text) })
         );
       });
+      return origSend.call(this, body);
     }
     return origSend.apply(this, arguments);
   };
@@ -108,6 +144,9 @@
       XHR.open = origOpen;
       XHR.send = origSend;
       entries.length = 0;
+      try {
+        sessionStorage.removeItem(REWRITE_KEY);
+      } catch (e) {}
       delete window.__ftListRec;
     },
   };

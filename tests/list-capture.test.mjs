@@ -38,7 +38,7 @@ describe('list-capture', () => {
   });
 
   test('other site calls are not the list (record ids and long numbers do not count)', () => {
-    const body = JSON.stringify({ id: 'a1aN200000JTFNJIA5', n: '1234567890123', one: '000123456' });
+    const body = JSON.stringify({ id: 'a1aX00000000001AAA', n: '1234567890123', one: '000123456' });
     assert.equal(scoreCapture(call(body), idForms(IDS)).isList, false);
   });
 

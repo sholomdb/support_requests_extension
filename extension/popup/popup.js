@@ -8,7 +8,7 @@ import {
   getBudgetSourceRemaining,
   saveBudgetSourceRemaining,
 } from '../shared/storage.js';
-import { formatCurrency, normalizeText, normalizeCity, normalizeIdNumber } from '../shared/utils.js';
+import { formatCurrency, normalizeText, normalizeCity, normalizeIdNumber, sleep } from '../shared/utils.js';
 import {
   collectMappingQueue,
   buildRow,
@@ -38,6 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { idForms, pickListCalls, buildCaptureFile } from '../shared/list-capture.js';
+import { AID_LIST_URL, listRewrite, isListCall, fromDateOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
 let session = null;
@@ -197,6 +198,7 @@ async function init() {
   $('fixMappingsBtn').addEventListener('click', fixMappings);
   $('exportBtn').addEventListener('click', exportSessionFile);
   $('reconcileBtn').addEventListener('click', startReconcile);
+  $('reconcileSiteBtn').addEventListener('click', reconcileFromSite);
   $('siteListInput').addEventListener('change', handleSiteListUpload);
   $('closeReconcileBtn').addEventListener('click', () => $('reconcileSection').classList.add('hidden'));
   $('correctionsBtn').addEventListener('click', downloadCorrectionsFile);
@@ -463,6 +465,8 @@ function showFileUI(sess) {
   ].filter(Boolean);
   $('pipelineStatus').textContent =
     issues.length ? `⚠ ${issues.join(', ')}` : '✓ כל השורות מוכנות למילוי';
+
+  if (!$('reconcileFromDate').value) $('reconcileFromDate').value = localDateISO(sess.startedAt);
 
   const city = parsed.city;
   $('loginId').textContent = findCityLoginId(settings.cities, city) || '(לא הוגדר – פתח את ההגדרות)';
@@ -1811,41 +1815,150 @@ async function handleSiteListUpload(e) {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    const site = parseSiteRequests(await readSiteListFile(file));
-    const rows = session.parsedFile.rows;
-    const expected = rows.map((r) => ({
-      idNumber: r.idNumber,
-      firstName: r.firstName,
-      lastName: r.lastName,
-      item: r.fields?.itemSiteValue || r.item,
-      amount: r.amount,
-      excelRow: r.excelRow,
-      row: r,
-    }));
-    // What the extension marked as sent, per ת.ז. - to catch "sent 1000, the site holds 500".
-    const idByRowKey = new Map(rows.map((r) => [r.rowKey, normalizeIdNumber(r.idNumber)]));
-    const submitted = new Map();
-    for (const req of session.requests) {
-      const id = idByRowKey.get(req.rowKey);
-      if (!id || !isRequestDone(req)) continue;
-      submitted.set(id, (submitted.get(id) || 0) + (Number(req.fields.amount) || 0));
-    }
-    reconResult = {
-      ...reconcile({ expected, site: site.rows, siteHasItems: site.hasItems, submitted }),
-      siteFileName: file.name,
-    };
-    renderReconcile();
-    const sm = reconResult.summary;
-    log(
-      `בדיקת התאמה מול "${file.name}": ${sm.people} אנשים – ` +
-        `חסר ${sm.missingPeople} (${formatCurrency(sm.missingAmount)} ₪), עודף ${sm.excessPeople} ` +
-        `(${formatCurrency(sm.excessAmount)} ₪), נשלח סכום שונה ${sm.submittedMismatch}, פריט שונה ${sm.itemMismatch}`
-    );
-    await persistLog();
+    await reconcileWith(await readSiteListFile(file), file.name);
   } catch (err) {
     alert(`שגיאה בבדיקת ההתאמה: ${err.message}`);
   } finally {
     e.target.value = '';
+  }
+}
+
+/** Runs the check of the loaded file against site request rows (header-keyed objects). */
+async function reconcileWith(siteObjects, sourceLabel) {
+  const site = parseSiteRequests(siteObjects);
+  const rows = session.parsedFile.rows;
+  const expected = rows.map((r) => ({
+    idNumber: r.idNumber,
+    firstName: r.firstName,
+    lastName: r.lastName,
+    item: r.fields?.itemSiteValue || r.item,
+    amount: r.amount,
+    excelRow: r.excelRow,
+    row: r,
+  }));
+  // What the extension marked as sent, per ת.ז. - to catch "sent 1000, the site holds 500".
+  const idByRowKey = new Map(rows.map((r) => [r.rowKey, normalizeIdNumber(r.idNumber)]));
+  const submitted = new Map();
+  for (const req of session.requests) {
+    const id = idByRowKey.get(req.rowKey);
+    if (!id || !isRequestDone(req)) continue;
+    submitted.set(id, (submitted.get(id) || 0) + (Number(req.fields.amount) || 0));
+  }
+  reconResult = {
+    ...reconcile({ expected, site: site.rows, siteHasItems: site.hasItems, submitted }),
+    siteFileName: sourceLabel,
+  };
+  renderReconcile();
+  const sm = reconResult.summary;
+  log(
+    `בדיקת התאמה מול ${sourceLabel}: ${sm.people} אנשים – ` +
+      `חסר ${sm.missingPeople} (${formatCurrency(sm.missingAmount)} ₪), עודף ${sm.excessPeople} ` +
+      `(${formatCurrency(sm.excessAmount)} ₪), נשלח סכום שונה ${sm.submittedMismatch}, פריט שונה ${sm.itemMismatch}`
+  );
+  await persistLog();
+  return reconResult;
+}
+
+/** YYYY-MM-DD of a timestamp in local time (today when missing). */
+function localDateISO(ts) {
+  const d = ts ? new Date(ts) : new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const SITE_LIST_TIMEOUT_MS = 45000;
+
+/**
+ * 📥 בדיקת התאמה מול האתר: opens the site's request-list page in the site tab with the
+ * recorder hook armed and told to set the list call's "from date"; the page loads the list
+ * with its own login, and the response is checked against the loaded file.
+ */
+async function reconcileFromSite() {
+  if (!session?.parsedFile?.rows?.length) {
+    alert('טען קודם את קובץ האקסל של הריצה');
+    return;
+  }
+  if (automationRunning || listRec) {
+    alert('יש פעולה אחרת שרצה כרגע (מילוי או הקלטה) – נסה שוב בסיומה');
+    return;
+  }
+  const tab = await getFormTitanTab();
+  if (!tab) {
+    alert('פתח את האתר בלשונית (ולהתחבר) ונסה שוב');
+    return;
+  }
+  const fromDate = $('reconcileFromDate').value || localDateISO(session.startedAt);
+  const btn = $('reconcileSiteBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ קורא את הרשימה מהאתר…';
+  log(`📥 קורא את רשימת הבקשות מהאתר (מתאריך ${fromDate})…`);
+  let call = null;
+  try {
+    const rewrite = listRewrite(fromDate);
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: (r) => sessionStorage.setItem('__ftListRecRewrite', JSON.stringify(r)),
+      args: [rewrite],
+    });
+    await unregisterListRecorder();
+    await chrome.scripting.registerContentScripts([
+      {
+        id: LIST_REC_SCRIPT_ID,
+        matches: ['https://ifcjil.formtitan.com/*'],
+        js: ['content/list-recorder.js'],
+        runAt: 'document_start',
+        allFrames: true,
+        world: 'MAIN',
+        persistAcrossSessions: false,
+      },
+    ]);
+    await chrome.tabs.update(tab.id, { url: AID_LIST_URL });
+    const until = Date.now() + SITE_LIST_TIMEOUT_MS;
+    while (!call && Date.now() < until) {
+      await sleep(800);
+      const batches = await inSitePages(() => (window.__ftListRec ? window.__ftListRec.drain() : []));
+      call = batches.flat().filter(Boolean).find(isListCall) || null;
+    }
+  } catch (err) {
+    log(`⚠ קריאת הרשימה מהאתר נכשלה: ${err.message}`);
+  } finally {
+    await unregisterListRecorder();
+    await inSitePages(() => {
+      window.__ftListRec?.uninstall();
+      try {
+        sessionStorage.removeItem('__ftListRecRewrite');
+      } catch (e) {}
+    });
+    btn.disabled = false;
+    btn.textContent = '📥 בדיקת התאמה מול האתר';
+  }
+
+  if (!call) {
+    log('⚠ רשימת הבקשות לא נטענה מהאתר');
+    await persistLog();
+    alert('רשימת הבקשות לא נטענה מהאתר. ודא שאתה מחובר לאתר בלשונית הפתוחה ונסה שוב (או השתמש ב"📂 מול קובץ שהורד").');
+    return;
+  }
+  try {
+    const { rows, total } = parseListResponse(call.responseBody);
+    const usedDate = fromDateOf(call.requestBody);
+    if (usedDate && usedDate !== fromDate) {
+      log(`⚠ האתר קרא את הרשימה מתאריך ${usedDate} ולא מ-${fromDate} – ייתכנו בקשות מקובץ קודם`);
+    }
+    if (total > rows.length) {
+      log(`⚠ האתר החזיר ${rows.length} מתוך ${total} בקשות – הבדיקה חלקית`);
+    }
+    log(`📥 נקראו ${rows.length} בקשות מהאתר`);
+    const result = await reconcileWith(rows, `האתר (מתאריך ${usedDate || fromDate}, ${rows.length} בקשות)`);
+    if (result && !result.summary.site && rows.length) {
+      log('⚠ אף בקשה באתר לא שייכת לת.ז. מהקובץ – ייתכן שהחשבון המחובר הוא של עיר אחרת, או שהתאריך מאוחר מדי');
+      await persistLog();
+    }
+  } catch (err) {
+    log(`⚠ ${err.message}`);
+    await persistLog();
+    alert(`שגיאה בבדיקת ההתאמה: ${err.message}`);
   }
 }
 

@@ -40,7 +40,14 @@
     <div class="actions">
       <button class="btn" id="fixMappingsBtn" type="button">🔧 תקן מיפויים</button>
       <button class="btn" id="exportBtn" type="button">⬇ ייצוא טבלה + יומן</button>
-      <button class="btn" id="reconcileBtn" type="button" title="השוואת הקובץ הטעון לרשימת הבקשות שהורדה מהאתר (CSV/Excel)">🔍 בדיקת התאמה מול האתר</button>
+    </div>
+    <div class="recon-launch">
+      <label for="reconcileFromDate">בדיקת התאמה – בקשות באתר מתאריך:</label>
+      <input type="date" id="reconcileFromDate" />
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="reconcileSiteBtn" type="button" title="פותח באתר את רשימת הבקשות ומשווה אותה לקובץ הטעון">📥 בדיקת התאמה מול האתר</button>
+      <button class="btn" id="reconcileBtn" type="button" title="השוואה לרשימת בקשות שהורדה מהאתר כקובץ (CSV/Excel)">📂 מול קובץ שהורד</button>
       <input type="file" id="siteListInput" accept=".csv,.xlsx,.xls" hidden />
     </div>
   </section>
@@ -57,7 +64,7 @@
       <button class="btn primary" id="correctionsBtn" type="button">⬇ צור קובץ תיקונים</button>
       <button class="btn" id="reconcileExportBtn" type="button">⬇ ייצוא דוח</button>
     </div>
-    <p class="hint">ההשוואה לפי ת.ז.: הורידו מהאתר את רשימת הבקשות של אותה ריצה. בקשות מקובץ קודם לאותו אדם ייראו כעודף. אחרי שמריצים את קובץ התיקונים, טוענים שוב את הקובץ המקורי ובודקים מול רשימה חדשה.</p>
+    <p class="hint">ההשוואה לפי ת.ז., מול בקשות האתר מהתאריך שנבחר (תאריך תחילת הריצה). בקשות קודמות לאותו אדם מאותו טווח ייראו כעודף. אחרי שמריצים את קובץ התיקונים, טוענים שוב את הקובץ המקורי ובודקים שוב.</p>
   </section>
 
   <section class="card hidden" id="navSection">

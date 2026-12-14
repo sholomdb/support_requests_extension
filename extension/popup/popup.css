@@ -449,3 +449,15 @@ label input {
   opacity: 0.5;
   cursor: default;
 }
+
+.recon-launch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.recon-launch input {
+  flex: 0 0 auto;
+}
