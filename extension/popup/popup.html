@@ -96,20 +96,10 @@
     </div>
   </section>
 
-  <section class="card hidden" id="progressSection">
-    <div class="progress-bar">
-      <div class="progress-fill" id="progressFill"></div>
-    </div>
-    <p id="progressText">0 / 0</p>
-  </section>
-
   <section class="card hidden" id="currentRowSection">
     <h2>שורה נוכחית</h2>
     <div class="row-details" id="rowDetails"></div>
 
-    <div class="actions">
-      <button class="btn primary" id="fillFromCurrentBtn" title="מילוי כל הבקשות מהנוכחית והלאה; דילוג על שגיאות">⏩ מלא בקשות מהנוכחית</button>
-    </div>
     <p class="hint">מילוי שלב בודד (לחיצה ממלאת את השלב באתר):</p>
     <div class="step-tabs" id="stepTabs">
       <button class="step-tab" data-step="1" title="פותח בקשה חדשה באתר (דף הבית ← רשומה חדשה) וממלא את פרטי המוטב"><span class="step-num">1</span>מלא מוטב</button>
@@ -132,6 +122,15 @@
         <option value="needsfix">רק שדורשות תיקון</option>
         <option value="outofbudget">רק חורגות מתקציב</option>
       </select>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="fillFromCurrentBtn" title="מילוי כל הבקשות מהנוכחית והלאה; דילוג על שגיאות">⏩ מלא בקשות מהנוכחית</button>
+    </div>
+    <div class="progress" id="progressSection">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <p id="progressText">0 / 0</p>
     </div>
     <ul id="rowList" class="row-list"></ul>
   </section>

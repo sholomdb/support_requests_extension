@@ -110,6 +110,11 @@ header a {
   font-size: 13px;
 }
 
+/* Progress bar inside the row-list card, right above the list. */
+.progress {
+  margin: 4px 0 8px;
+}
+
 .row-details {
   background: #f8f9fa;
   border-radius: 6px;

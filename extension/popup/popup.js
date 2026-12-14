@@ -443,7 +443,6 @@ function showFileUI(sess) {
   $('uploadSection').classList.add('hidden');
   $('navSection').classList.remove('hidden');
   $('fileInfo').classList.remove('hidden');
-  $('progressSection').classList.remove('hidden');
   $('currentRowSection').classList.remove('hidden');
   $('rowListSection').classList.remove('hidden');
   $('logSection').classList.remove('hidden');
