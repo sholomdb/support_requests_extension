@@ -498,8 +498,12 @@ function renderRowList() {
       request.outOfBudget ? ' <span class="src-tag oob">חורג מתקציב</span>'
       : request.sourceLabel ? ` <span class="src-tag">${request.sourceLabel}</span>`
       : '';
+    // Went in short only because its source must keep 1 ₪ (allocateSources).
+    const reserveTag = request.reserveShortfall
+      ? ` <span class="src-tag">-${request.reserveShortfall} ₪ נשאר במקור</span>`
+      : '';
     li.innerHTML =
-      `${i + 1}. ${f.firstName || ''} ${f.lastName || ''} – ${formatCurrency(Number(f.amount) || 0)} ₪${splitTag}${sourceTag} [${stepGlyphs}]` +
+      `${i + 1}. ${f.firstName || ''} ${f.lastName || ''} – ${formatCurrency(Number(f.amount) || 0)} ₪${splitTag}${sourceTag}${reserveTag} [${stepGlyphs}]` +
       (request.errors?.length ? `<span class="row-error">${request.errors[0].reason}</span>` : '');
     if (isRequestDone(request)) li.classList.add('done');
     else if (request.status === ROW_STATUS.OUT_OF_BUDGET) li.classList.add('out-of-budget');

@@ -522,10 +522,17 @@ function nis(x) {
  * (remaining - 1). Leftover the list can't fund becomes out-of-budget. Only a local clone
  * of the snapshot is mutated; the caller owns persistence.
  *
+ * Except when the leftover is only that reserved shekel: a source that held the row's whole
+ * amount but had to keep 1 NIS back leaves 1 NIS unfunded, and a 1-NIS out-of-budget
+ * request is never worth filing - it just sits in the list, skipped by every batch. So when
+ * a funded row's leftover is no more than the reserves held back for it, it's dropped: the
+ * row goes in that much short (reserveShortfall) and is otherwise complete. A leftover
+ * larger than that is a real budget gap and stays out-of-budget, whole.
+ *
  * @param {Array} builtRows  rows from buildRow(), in Excel order
  * @param {Object} snapshot  { [sourceName]: number } remaining per source
- * @returns {Map<string, {segments: Array<{source,amount}>, outOfBudget: number, unresolved?: boolean}>}
- *          keyed by rowKey
+ * @returns {Map<string, {segments: Array<{source,amount}>, outOfBudget: number,
+ *          reserveShortfall?: number, unresolved?: boolean}>} keyed by rowKey
  */
 export function allocateSources(builtRows, snapshot = {}) {
   // Key the pool by normalized source name so a snapshot read from the home-page table
@@ -547,16 +554,23 @@ export function allocateSources(builtRows, snapshot = {}) {
       continue;
     }
     const segments = [];
+    let reserved = 0; // NIS the 1-NIS reserve alone kept from this row
     for (const source of row.fields.budgetSourceList || []) {
       if (wanted <= 0) break;
       const poolKey = normalizeText(source);
       const avail = pool[poolKey];
       if (avail === undefined) continue; // source not on the home-page table => treated as 0
       const take = Math.min(wanted, Math.max(0, avail - 1)); // leave >= 1 NIS
+      reserved += Math.max(0, Math.min(wanted, avail) - take);
       if (take <= 0) continue;
       pool[poolKey] = avail - take;
       wanted -= take;
       segments.push({ source, amount: take });
+    }
+    if (segments.length && wanted > 0 && wanted <= reserved) {
+      // Short only by the reserve: drop it rather than file a 1-NIS out-of-budget request.
+      out.set(row.rowKey, { segments, outOfBudget: 0, reserveShortfall: wanted });
+      continue;
     }
     out.set(row.rowKey, { segments, outOfBudget: wanted }); // leftover = out of budget
   }
@@ -606,8 +620,13 @@ export function buildRequests(row, allocation) {
   // row's priority list so a deliberate manual fill still has a source to submit.
   const fallbackSource = row.fields.budgetSourceList?.[0] || '';
 
+  // The reserve's shortfall (allocateSources) is noted on the row's last funded request - the
+  // one that drew its source down to 1 NIS - so the list can show why it's short.
+  const lastFunded = chunks.map((c) => !c.oob && c.segIdx >= 0).lastIndexOf(true);
+
   return chunks.map((c, i) => {
     const source = c.oob ? fallbackSource : c.source || '';
+    const shortfall = i === lastFunded ? alloc.reserveShortfall || 0 : 0;
     return {
       requestId: `${row.rowKey}::${c.oob ? OOB_SOURCE : c.source ?? 'NA'}:${c.segIdx}:${c.k}`,
       rowKey: row.rowKey,
@@ -619,6 +638,7 @@ export function buildRequests(row, allocation) {
       status: c.oob ? ROW_STATUS.OUT_OF_BUDGET : row.status,
       errors: row.errors,
       steps: { 1: STEP_STATUS.PENDING, 2: STEP_STATUS.PENDING, 3: STEP_STATUS.PENDING },
+      ...(shortfall ? { reserveShortfall: shortfall } : {}),
     };
   });
 }
@@ -668,8 +688,9 @@ export function planRequests(builtRows, prevRequests = [], snapshot = {}) {
   const newRowKeys = new Set(builtRows.map((r) => r.rowKey));
 
   const committedRowKeys = new Set(prevRequests.filter(isDone).map((r) => r.rowKey));
-  const frozenRequests = prevRequests.filter(
-    (req) => committedRowKeys.has(req.rowKey) && newRowKeys.has(req.rowKey)
+  const frozenRequests = dropReserveTails(
+    prevRequests.filter((req) => committedRowKeys.has(req.rowKey) && newRowKeys.has(req.rowKey)),
+    isDone
   );
 
   const pool = {};
@@ -686,6 +707,30 @@ export function planRequests(builtRows, prevRequests = [], snapshot = {}) {
   const allocation = allocateSources(freshRows, pool);
   const freshRequests = mergeRequestsOnReupload(prevRequests, buildAllRequests(freshRows, allocation));
   return [...frozenRequests, ...freshRequests];
+}
+
+/**
+ * Drops the 1-NIS out-of-budget requests older versions planned for the reserve (see
+ * allocateSources): a row's not-yet-done out-of-budget request is one when its amount is no
+ * more than the number of sources that funded the row - at most 1 NIS kept back per source.
+ * allocateSources no longer makes these, but a session planned before still holds them, and
+ * its submitted rows are kept verbatim, so they'd sit in the list forever.
+ */
+function dropReserveTails(requests, isDone) {
+  const fundedSources = new Map(); // rowKey -> Set of sources its funded requests draw on
+  for (const r of requests) {
+    if (r.outOfBudget) continue;
+    if (!fundedSources.has(r.rowKey)) fundedSources.set(r.rowKey, new Set());
+    fundedSources.get(r.rowKey).add(normalizeText(r.fields?.budgetSourceSearch || ''));
+  }
+  const isTail = (r) =>
+    r.outOfBudget && !isDone(r) && nis(r.fields?.amount) <= (fundedSources.get(r.rowKey)?.size || 0);
+  const touched = new Set(requests.filter(isTail).map((r) => r.rowKey));
+  if (!touched.size) return requests;
+  // Copies for the rows that lost a tail, so their "חלק i/n" can be renumbered in place.
+  const kept = requests.filter((r) => !isTail(r)).map((r) => (touched.has(r.rowKey) ? { ...r } : r));
+  for (const rowKey of touched) renumberRowSplits(kept, rowKey);
+  return kept;
 }
 
 /** Matches rebuilt rows against the previous upload by rowKey (which is file-scoped). */

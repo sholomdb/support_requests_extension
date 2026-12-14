@@ -445,10 +445,49 @@ describe('planRequests: re-uploading the same file after an on-the-fly split', (
     // 1701 left: 700 is reserved for the remainder; row B (1000) can draw 1701-700-1 = 1000 -> funded.
     let re = planRequests(rows, after, { [SRC]: 1701 });
     assert.equal(re.find((r) => r.rowKey === rows[1].rowKey).outOfBudget, false);
-    // 1700 left: only 999 drawable for B -> 999 funded + 1 out of budget.
+    // 1700 left: only 999 drawable for B -> 999 funded; the 1 NIS kept in the source is dropped.
     re = planRequests(rows, after, { [SRC]: 1700 });
     const b = re.filter((r) => r.rowKey === rows[1].rowKey);
-    assert.deepEqual(b.map((r) => [r.fields.amount, r.outOfBudget]), [['999', false], ['1', true]]);
+    assert.deepEqual(b.map((r) => [r.fields.amount, r.outOfBudget]), [['999', false]]);
+    // 1600 left: 899 drawable -> 899 funded + a real 101 gap out of budget.
+    re = planRequests(rows, after, { [SRC]: 1600 });
+    const b2 = re.filter((r) => r.rowKey === rows[1].rowKey);
+    assert.deepEqual(b2.map((r) => [r.fields.amount, r.outOfBudget]), [['899', false], ['101', true]]);
+  });
+
+  test('a submitted row\'s old 1 NIS out-of-budget request (planned before) is dropped', () => {
+    const { rows, after } = setup();
+    const b = after[2];
+    const oldTail = {
+      ...b,
+      requestId: `${b.rowKey}::OOB:-1:0`,
+      fields: { ...b.fields, amount: '1' },
+      outOfBudget: true,
+      status: ROW_STATUS.OUT_OF_BUDGET,
+      splitIndex: 1,
+      splitCount: 2,
+    };
+    after[2] = { ...b, fields: { ...b.fields, amount: '999' }, steps: { ...DONE }, splitIndex: 0, splitCount: 2 };
+    const re = planRequests(rows, [...after, oldTail], { [SRC]: 10000 });
+    const bReqs = re.filter((r) => r.rowKey === rows[1].rowKey);
+    assert.deepEqual(bReqs.map((r) => r.fields.amount), ['999']);
+    assert.equal(bReqs[0].splitCount, 1);
+  });
+
+  test('a submitted row\'s real out-of-budget remainder is kept', () => {
+    const { rows, after } = setup();
+    const b = after[2];
+    const gap = {
+      ...b,
+      requestId: `${b.rowKey}::OOB:-1:0`,
+      fields: { ...b.fields, amount: '101' },
+      outOfBudget: true,
+      status: ROW_STATUS.OUT_OF_BUDGET,
+    };
+    after[2] = { ...b, fields: { ...b.fields, amount: '899' }, steps: { ...DONE } };
+    const re = planRequests(rows, [...after, gap], { [SRC]: 10000 });
+    const bReqs = re.filter((r) => r.rowKey === rows[1].rowKey);
+    assert.deepEqual(bReqs.map((r) => r.fields.amount), ['899', '101']);
   });
 
   test('an untouched row keeps its progress through a re-upload', () => {
@@ -572,11 +611,44 @@ describe('allocateSources', () => {
     assert.equal(alloc.outOfBudget, 101);
   });
 
-  test('exact fit still leaves 1 NIS (never drains a source to 0)', () => {
+  test('exact fit still leaves 1 NIS, and the 1 NIS short is dropped, not out of budget', () => {
     const row = rowWithSources(['A'], 400);
     const alloc = allocateSources([row], { A: 400 }).get(row.rowKey);
     assert.deepEqual(alloc.segments, [{ source: 'A', amount: 399 }]);
+    assert.equal(alloc.outOfBudget, 0);
+    assert.equal(alloc.reserveShortfall, 1);
+  });
+
+  test('two sources each keeping 1 NIS: 2 NIS short, dropped', () => {
+    const row = rowWithSources(['A', 'B'], 600);
+    const alloc = allocateSources([row], { A: 300, B: 300 }).get(row.rowKey);
+    assert.deepEqual(alloc.segments, [{ source: 'A', amount: 299 }, { source: 'B', amount: 299 }]);
+    assert.equal(alloc.outOfBudget, 0);
+    assert.equal(alloc.reserveShortfall, 2);
+  });
+
+  test('a real gap stays out of budget whole (the reserved shekel included)', () => {
+    const row = rowWithSources(['A'], 400);
+    const alloc = allocateSources([row], { A: 399 }).get(row.rowKey);
+    assert.deepEqual(alloc.segments, [{ source: 'A', amount: 398 }]);
+    assert.equal(alloc.outOfBudget, 2);
+    assert.equal(alloc.reserveShortfall, undefined);
+  });
+
+  test('a row nothing funds stays out of budget, even for 1 NIS', () => {
+    const row = rowWithSources(['A'], 1);
+    const alloc = allocateSources([row], { A: 1 }).get(row.rowKey);
+    assert.deepEqual(alloc.segments, []);
     assert.equal(alloc.outOfBudget, 1);
+  });
+
+  test('the request short by the reserve says so, and no 1 NIS request is made', () => {
+    const row = rowWithSources(['A'], 400);
+    const requests = buildRequests(row, allocateSources([row], { A: 400 }));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].fields.amount, '399');
+    assert.equal(requests[0].outOfBudget, false);
+    assert.equal(requests[0].reserveShortfall, 1);
   });
 
   test('a source already at 1 NIS gives nothing to later rows', () => {

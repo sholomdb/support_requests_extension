@@ -218,6 +218,15 @@ stage returns `insufficientBalance` and stops right there - no amount, no suppli
 `allFieldsOk` false means the popup marks stage 3 FAILED and never clicks submit. The
 balance and the shortfall are logged in Hebrew in the side panel.
 
+At planning time the same reserve can leave a row short by just that shekel (a 400 ₪ row
+from a source holding exactly 400 goes in at 399). That leftover is **not** turned into an
+out-of-budget request - a 1 ₪ request would never be filed and only sit in the list. When a
+funded row's leftover is no more than the shekels its sources held back, it's dropped and
+the request carries `reserveShortfall` (shown in the list as "-1 ₪ נשאר במקור"). A larger
+leftover is a real gap and stays out of budget, whole. Sessions planned before this keep
+their old 1 ₪ out-of-budget requests on rows already submitted; `planRequests` drops them
+on the next file load.
+
 This is the live, last-line check. The planning-time equivalent is `allocateSources`,
 which splits/flags requests from the balances snapshot read off the home-page table -
 this one catches a snapshot that has gone stale since (another operator spending from the
