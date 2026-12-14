@@ -8,7 +8,7 @@ const { refreshCatalogsFromSite, loadCatalogOverrides, clearSiteCatalogs, descri
 const { CATALOG, budgetHasItem, catalogMaxPrice, catalogItemNames, setCatalogOverrides } =
   await import('../extension/shared/catalog-data.js');
 const { HARDCODED_SUGGESTIONS, MAP_TYPES } = await import('../extension/shared/mappings.js');
-const { parseCatalogResponse, catalogFromItems, budgetRequestValues, diffCatalog, compareSiteCards } =
+const { parseCatalogResponse, catalogFromItems, budgetRequestValues, diffCatalog } =
   await import('../extension/shared/catalog-response.js');
 
 const AUTH = { headers: { kbgr8jmwl3r1ffbw3nilg: 'a'.repeat(60) } };
@@ -122,29 +122,6 @@ describe('refreshCatalogsFromSite', () => {
   test('describeRefreshResult summarises changes', () => {
     assert.match(describeRefreshResult({ budget: 'b', ok: true, count: 2, diff: { added: ['x'], removed: [], priced: [{ name: 'y', from: 1, to: 2 }] } }), /נוספו: x \| מחיר: y 1→2/);
     assert.match(describeRefreshResult({ budget: 'b', ok: false, error: 'e' }), /לא עודכן – e/);
-  });
-});
-
-describe('compareSiteCards', () => {
-  const local = { a: 100, b: 200, c: 300, d: null };
-
-  test('reports items on the site that the catalog lacks, and price differences', () => {
-    const r = compareSiteCards([{ name: 'a', price: 100 }, { name: 'b', price: 250 }, { name: 'c', price: 300 }, { name: 'חדש', price: 50 }, { name: 'd', price: 10 }], local);
-    assert.equal(r.reliable, true);
-    assert.equal(r.stale, true);
-    assert.deepEqual(r.missing, ['חדש']);
-    assert.deepEqual(r.priced, [{ name: 'b', site: 250, local: 200 }]);
-  });
-
-  test('up to date when every shown card matches', () => {
-    const r = compareSiteCards([{ name: 'a', price: 100 }, { name: 'b', price: 200 }, { name: 'c', price: null }], local);
-    assert.equal(r.stale, false);
-  });
-
-  test('stays quiet when the page was not read properly', () => {
-    const r = compareSiteCards([{ name: 'צרכים רפואיים', price: 1 }, { name: 'x', price: 2 }, { name: 'a', price: 100 }], local);
-    assert.equal(r.reliable, false);
-    assert.equal(r.stale, false);
   });
 });
 

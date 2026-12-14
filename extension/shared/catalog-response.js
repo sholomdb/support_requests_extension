@@ -86,33 +86,3 @@ export function diffCatalog(before = {}, after = {}) {
     .map((n) => ({ name: n, from: before[n], to: after[n] }));
   return { added, removed, priced };
 }
-
-/**
- * Compares the item cards the site shows for a budget (read from the page while filling,
- * [{ name, price }]) with that budget's catalog { name: price }. Only cards the page actually
- * rendered are compared, so items missing from the page are never reported. `reliable` is
- * false when too few card names match the catalog - then the page was probably read wrong
- * and nothing should be reported.
- */
-export function compareSiteCards(cards, local = {}) {
-  const seen = new Map();
-  for (const c of cards || []) {
-    const name = normalizeText(c?.name);
-    if (name && !seen.has(name)) seen.set(name, c.price ?? null);
-  }
-  const missing = [];
-  const priced = [];
-  let matched = 0;
-  for (const [name, price] of seen) {
-    if (!Object.prototype.hasOwnProperty.call(local, name)) {
-      missing.push(name);
-      continue;
-    }
-    matched += 1;
-    if (price != null && local[name] != null && Number(price) !== Number(local[name])) {
-      priced.push({ name, site: Number(price), local: local[name] });
-    }
-  }
-  const reliable = matched >= 3 && matched >= seen.size / 2;
-  return { reliable, seen: seen.size, matched, missing, priced, stale: reliable && (missing.length > 0 || priced.length > 0) };
-}

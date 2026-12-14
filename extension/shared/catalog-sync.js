@@ -1,5 +1,5 @@
 /**
- * Refreshes the per-budget catalogs straight from the site (side panel "📚 עדכן קטלוגים").
+ * Refreshes the per-budget catalogs straight from the site - on every file load in the side panel.
  *
  * For each budget it sends the same get/sfmapping item-list read the site sends when a budget
  * is chosen on the item-selection page (buildCatalogListRequest), parses it (catalog-response.js) and keeps it in
