@@ -404,3 +404,49 @@ label input {
   padding: 1px 7px;
   min-width: 26px;
 }
+
+/* Reconciliation report */
+.recon-summary {
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 6px;
+}
+
+.recon-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.recon-list li {
+  padding: 6px 8px;
+  border-bottom: 1px solid #eee;
+  font-size: 12px;
+}
+
+.recon-list li .recon-detail {
+  display: block;
+  color: #555;
+  margin-top: 2px;
+}
+
+.recon-list li.missing { border-right: 3px solid #c0392b; }
+.recon-list li.excess { border-right: 3px solid #8e44ad; }
+.recon-list li.submittedMismatch,
+.recon-list li.itemMismatch { border-right: 3px solid #d68910; }
+.recon-list li.names,
+.recon-list li.reserve,
+.recon-list li.info { border-right: 3px solid #95a5a6; color: #555; }
+
+.btn.btn-close {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 4px 8px;
+}
+
+#correctionsBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

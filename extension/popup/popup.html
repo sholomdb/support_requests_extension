@@ -40,7 +40,24 @@
     <div class="actions">
       <button class="btn" id="fixMappingsBtn" type="button">🔧 תקן מיפויים</button>
       <button class="btn" id="exportBtn" type="button">⬇ ייצוא טבלה + יומן</button>
+      <button class="btn" id="reconcileBtn" type="button" title="השוואת הקובץ הטעון לרשימת הבקשות שהורדה מהאתר (CSV/Excel)">🔍 בדיקת התאמה מול האתר</button>
+      <input type="file" id="siteListInput" accept=".csv,.xlsx,.xls" hidden />
     </div>
+  </section>
+
+  <section class="card hidden" id="reconcileSection">
+    <div class="file-info-header">
+      <h2>בדיקת התאמה מול האתר</h2>
+      <button class="btn btn-close" id="closeReconcileBtn" type="button" title="סגור">✕</button>
+    </div>
+    <p class="hint" id="reconcileSource"></p>
+    <div class="recon-summary" id="reconcileSummary"></div>
+    <ul class="recon-list" id="reconcileList"></ul>
+    <div class="actions">
+      <button class="btn primary" id="correctionsBtn" type="button">⬇ צור קובץ תיקונים</button>
+      <button class="btn" id="reconcileExportBtn" type="button">⬇ ייצוא דוח</button>
+    </div>
+    <p class="hint">ההשוואה לפי ת.ז.: הורידו מהאתר את רשימת הבקשות של אותה ריצה. בקשות מקובץ קודם לאותו אדם ייראו כעודף. אחרי שמריצים את קובץ התיקונים, טוענים שוב את הקובץ המקורי ובודקים מול רשימה חדשה.</p>
   </section>
 
   <section class="card hidden" id="navSection">

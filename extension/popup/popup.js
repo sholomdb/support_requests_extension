@@ -8,7 +8,7 @@ import {
   getBudgetSourceRemaining,
   saveBudgetSourceRemaining,
 } from '../shared/storage.js';
-import { formatCurrency, normalizeText, normalizeCity } from '../shared/utils.js';
+import { formatCurrency, normalizeText, normalizeCity, normalizeIdNumber } from '../shared/utils.js';
 import {
   collectMappingQueue,
   buildRow,
@@ -28,6 +28,15 @@ import { saveMapping, MAP_TYPES, MAP_TYPE_LABELS, migrateBudgetSourceToLabelKeys
 import { buildSmsRequest, buildVerifyRequest, parseVerifyResponse } from '../shared/ft-login.js';
 import { getCityCredentials } from '../shared/storage.js';
 import { loadCatalogOverrides, refreshCatalogsFromSite, describeRefreshResult } from '../shared/catalog-sync.js';
+import {
+  parseSiteRequests,
+  reconcile,
+  correctionRows,
+  correctionsSheetRows,
+  reportSheetRows,
+  RECON_STATUS,
+  RECON_STATUS_LABELS,
+} from '../shared/reconcile.js';
 
 let settings = null;
 let session = null;
@@ -38,6 +47,8 @@ let rowFilter = 'all';
 // Requests an on-the-fly site-cap split added during the running batch: filled in that same
 // run even when the active filter (e.g. "רק שנכשלו") wouldn't match a fresh pending request.
 const addedDuringRun = new Set();
+// The last "🔍 בדיקת התאמה" result (not persisted - re-run it from a fresh site export).
+let reconResult = null;
 
 /** A request can be filled if its data is complete. Out-of-budget rows ARE fillable on
  * demand ("מלא בקשה") - only unresolved/invalid rows (missing data) are blocked. */
@@ -177,6 +188,11 @@ async function init() {
   $('mappingAddSourceBtn').addEventListener('click', addSourceToList);
   $('fixMappingsBtn').addEventListener('click', fixMappings);
   $('exportBtn').addEventListener('click', exportSessionFile);
+  $('reconcileBtn').addEventListener('click', startReconcile);
+  $('siteListInput').addEventListener('change', handleSiteListUpload);
+  $('closeReconcileBtn').addEventListener('click', () => $('reconcileSection').classList.add('hidden'));
+  $('correctionsBtn').addEventListener('click', downloadCorrectionsFile);
+  $('reconcileExportBtn').addEventListener('click', exportReconcileReport);
   $('rowFilter').addEventListener('change', (e) => {
     rowFilter = e.target.value;
     renderRowList();
@@ -399,6 +415,8 @@ async function fixMappings() {
 
 function resetForNewFile() {
   hideMappingPrompt();
+  reconResult = null;
+  $('reconcileSection').classList.add('hidden');
   currentStep = 1;
   updateStepTabs();
   $('fillLog').textContent = '';
@@ -1607,6 +1625,196 @@ function exportSessionFile() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(logRows), 'Log');
   const safeName = (session.parsedFile.fileName || 'export').replace(/\.xlsx?$/i, '');
   XLSX.writeFile(wb, `${safeName}_export.xlsx`);
+}
+
+function startReconcile() {
+  if (!session?.parsedFile?.rows?.length) {
+    alert('טען קודם את קובץ האקסל של הריצה');
+    return;
+  }
+  $('siteListInput').click();
+}
+
+/** The site's exported request list (CSV or Excel) as header-keyed objects, every cell as
+ * text (so a ת.ז. keeps its leading zeros). */
+async function readSiteListFile(file) {
+  let wb;
+  if (/\.csv$/i.test(file.name)) {
+    const text = new TextDecoder('utf-8').decode(await file.arrayBuffer()).replace(/^﻿/, '');
+    wb = XLSX.read(text, { type: 'string', raw: true });
+  } else {
+    wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  }
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: '' });
+}
+
+/** 🔍 בדיקת התאמה: the loaded Excel vs the site's request list, per ת.ז. */
+async function handleSiteListUpload(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const site = parseSiteRequests(await readSiteListFile(file));
+    const rows = session.parsedFile.rows;
+    const expected = rows.map((r) => ({
+      idNumber: r.idNumber,
+      firstName: r.firstName,
+      lastName: r.lastName,
+      item: r.fields?.itemSiteValue || r.item,
+      amount: r.amount,
+      excelRow: r.excelRow,
+      row: r,
+    }));
+    // What the extension marked as sent, per ת.ז. - to catch "sent 1000, the site holds 500".
+    const idByRowKey = new Map(rows.map((r) => [r.rowKey, normalizeIdNumber(r.idNumber)]));
+    const submitted = new Map();
+    for (const req of session.requests) {
+      const id = idByRowKey.get(req.rowKey);
+      if (!id || !isRequestDone(req)) continue;
+      submitted.set(id, (submitted.get(id) || 0) + (Number(req.fields.amount) || 0));
+    }
+    reconResult = {
+      ...reconcile({ expected, site: site.rows, siteHasItems: site.hasItems, submitted }),
+      siteFileName: file.name,
+    };
+    renderReconcile();
+    const sm = reconResult.summary;
+    log(
+      `בדיקת התאמה מול "${file.name}": ${sm.people} אנשים – ` +
+        `חסר ${sm.missingPeople} (${formatCurrency(sm.missingAmount)} ₪), עודף ${sm.excessPeople} ` +
+        `(${formatCurrency(sm.excessAmount)} ₪), נשלח סכום שונה ${sm.submittedMismatch}, פריט שונה ${sm.itemMismatch}`
+    );
+    await persistLog();
+  } catch (err) {
+    alert(`שגיאה בבדיקת ההתאמה: ${err.message}`);
+  } finally {
+    e.target.value = '';
+  }
+}
+
+function reconItem(cls, title, detail) {
+  const li = document.createElement('li');
+  li.className = cls;
+  li.textContent = title;
+  if (detail) {
+    const d = document.createElement('span');
+    d.className = 'recon-detail';
+    d.textContent = detail;
+    li.appendChild(d);
+  }
+  return li;
+}
+
+function reconDetail(p) {
+  const ils = (n) => `${formatCurrency(n)} ₪`;
+  const base = `באקסל ${ils(p.expected)}, באתר ${ils(p.site)}`;
+  switch (p.status) {
+    case RECON_STATUS.MISSING:
+      return `${base} – חסר ${ils(p.missing)}, ייכלל בקובץ התיקונים`;
+    case RECON_STATUS.EXCESS: {
+      const which = p.suspects.map((s) => `${s.serial || 'בקשה'} (${ils(s.amount)})`).join(', ');
+      return `${base} – עודף ${ils(p.diff)}. לבדוק ולבטל באתר: ${which}`;
+    }
+    case RECON_STATUS.SUBMITTED_MISMATCH:
+      return `התוסף סימן ששלח ${ils(p.submitted)}, באתר ${ils(p.site)} – לבדוק באתר`;
+    case RECON_STATUS.ITEM_MISMATCH:
+      return p.items.map((it) => `${it.item || '?'}: באקסל ${ils(it.expected)}, באתר ${ils(it.site)}`).join(' · ');
+    case RECON_STATUS.RESERVE:
+      return `${base} – ${ils(-p.diff)} נשאר במקור התקציב, לא לתיקון`;
+    default:
+      return base;
+  }
+}
+
+function renderReconcile() {
+  const r = reconResult;
+  const sm = r.summary;
+  const ils = (n) => `${formatCurrency(n)} ₪`;
+  $('reconcileSection').classList.remove('hidden');
+  $('reconcileSource').textContent = `קובץ: ${session.parsedFile.fileName} · רשימה מהאתר: ${r.siteFileName}`;
+  $('reconcileSummary').textContent =
+    `נבדקו ${sm.people} אנשים: באקסל ${ils(sm.expected)}, באתר ${ils(sm.site)}. ` +
+    `תקינים ${sm.ok + sm.reserve}` +
+    (sm.reserve ? ` (מהם ${sm.reserve} עם ₪1 שנשאר במקור)` : '') +
+    '.';
+
+  const list = $('reconcileList');
+  list.innerHTML = '';
+  for (const p of r.people) {
+    if (p.status === RECON_STATUS.OK) continue;
+    let detail = reconDetail(p);
+    if (p.submittedMismatch && p.status !== RECON_STATUS.SUBMITTED_MISMATCH) {
+      detail += ` · התוסף סימן ששלח ${ils(p.submitted)}`;
+    }
+    list.appendChild(reconItem(p.status, `${RECON_STATUS_LABELS[p.status]} – ${p.name} (${p.idNumber})`, detail));
+  }
+  const renamed = r.people.filter((p) => p.nameDiffers);
+  if (renamed.length) {
+    list.appendChild(
+      reconItem(
+        'names',
+        `שם שונה באתר לאותה ת.ז. (${renamed.length}) – כדאי לוודא שהת.ז. באקסל נכונה`,
+        renamed.map((p) => `${p.name} ← באתר: ${p.siteName} (${p.idNumber})`).join(' · ')
+      )
+    );
+  }
+  if (sm.notInFile) {
+    list.appendChild(
+      reconItem('info', `${sm.notInFile} בקשות באתר לת.ז. שאינן בקובץ (${ils(sm.notInFileAmount)}) – לא נבדקו`)
+    );
+  }
+  if (sm.cancelled) list.appendChild(reconItem('info', `${sm.cancelled} בקשות מבוטלות באתר – לא נספרו`));
+  if (!list.children.length) list.appendChild(reconItem('ok', '✓ הכל תואם'));
+
+  const fixes = correctionRows(r);
+  const fixTotal = fixes.reduce((t, c) => t + c.amount, 0);
+  $('correctionsBtn').disabled = !fixes.length;
+  $('correctionsBtn').textContent = fixes.length
+    ? `⬇ צור קובץ תיקונים (${fixes.length} שורות, ${ils(fixTotal)})`
+    : '⬇ אין מה לתקן';
+}
+
+function todayStamp() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+
+function baseFileName() {
+  return (session?.parsedFile?.fileName || 'קובץ').replace(/\.xlsx?$/i, '');
+}
+
+/** A file in the usual Excel layout with one row per missing amount - load it like any file. */
+function downloadCorrectionsFile() {
+  if (!reconResult) return;
+  const fixes = correctionRows(reconResult);
+  if (!fixes.length) return;
+  const title = `קובץ תיקונים ל-${session.parsedFile.fileName} (בדיקה מול ${reconResult.siteFileName}, ${todayStamp()})`;
+  const ws = XLSX.utils.aoa_to_sheet(correctionsSheetRows(fixes, title));
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.utils.book_append_sheet(wb, ws, 'גיליון1');
+  XLSX.writeFile(wb, `${baseFileName()}_תיקונים_${todayStamp()}.xlsx`);
+  log(`נוצר קובץ תיקונים: ${fixes.length} שורות`);
+  persistLog();
+}
+
+function exportReconcileReport() {
+  if (!reconResult) return;
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportSheetRows(reconResult)), 'השוואה');
+  if (reconResult.notInFile.length) {
+    const rows = reconResult.notInFile.map((s) => ({
+      'סידורי': s.serial,
+      'ת.ז.': s.idNumber,
+      'שם': s.name,
+      'פריט': s.item,
+      'סכום': s.amount,
+      'סטאטוס': s.status,
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'באתר ולא בקובץ');
+  }
+  XLSX.writeFile(wb, `${baseFileName()}_בדיקת_התאמה_${todayStamp()}.xlsx`);
 }
 
 function logFillResult(result, step) {
