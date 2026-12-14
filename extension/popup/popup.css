@@ -202,6 +202,8 @@ header a {
   white-space: pre-wrap;
   unicode-bidi: plaintext;
   text-align: start;
+  /* popup.js log() keeps the reader's place itself when a line is added on top. */
+  overflow-anchor: none;
 }
 
 /* Same treatment for the current-row card: names and addresses are Hebrew, but the

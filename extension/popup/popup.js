@@ -2064,7 +2064,14 @@ function logFillResult(result, step) {
 function log(msg) {
   const el = $('fillLog');
   const ts = new Date().toISOString();
-  el.textContent = `[${new Date(ts).toLocaleTimeString('he-IL')}] ${msg}\n` + el.textContent;
+  // Newest line on top. If the operator scrolled down to read, keep what they're reading in
+  // place (shift the scroll by the new line's height) instead of letting it jump down; at the
+  // top, stay there and show the new line. Adding a text node (not rewriting the whole text)
+  // also keeps a text selection intact.
+  const atTop = el.scrollTop <= 2;
+  const before = el.scrollHeight;
+  el.insertBefore(document.createTextNode(`[${new Date(ts).toLocaleTimeString('he-IL')}] ${msg}\n`), el.firstChild);
+  if (!atTop) el.scrollTop += el.scrollHeight - before;
   if (session) {
     session.log = session.log || [];
     session.log.unshift({ ts, message: msg });
