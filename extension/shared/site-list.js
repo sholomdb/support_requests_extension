@@ -15,8 +15,10 @@ export const AID_LIST_URL = 'https://ifcjil.formtitan.com/ftproject/ifcjaid/Aid_
 
 const TABLE = 'PowerTableWidget:e2268#-#p2253:e2268';
 
-/** The list page's search button (the element the list call is named after). */
+/** The list page's "הצגת הבקשות" button (the element the list call is named after), and its
+ * text - found by text if the id doesn't match. */
 export const SEARCH_BUTTON = '#e2261';
+export const SEARCH_BUTTON_TEXT = 'הצגת הבקשות';
 
 export const LIST_CALL = {
   elemUID: 'e2261',

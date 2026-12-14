@@ -38,7 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { idForms, pickListCalls, buildCaptureFile } from '../shared/list-capture.js';
-import { AID_LIST_URL, SEARCH_BUTTON, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
+import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
 let session = null;
@@ -1859,14 +1859,20 @@ async function reconcileWith(siteObjects, sourceLabel) {
   return reconResult;
 }
 
-/** Clicks an element of the site page (any frame) the way the fill clicks its buttons;
- * true if it was found. */
-async function clickSiteButton(tabId, selector) {
+/** Clicks an element of the site page (any frame) the way the fill clicks its buttons - by
+ * selector, else the button whose text is `text`; true if it was found. */
+async function clickSiteButton(tabId, selector, text = '') {
   try {
     const res = await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
-      func: (sel) => {
-        const el = document.querySelector(sel);
+      func: (sel, label) => {
+        const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+        const el =
+          document.querySelector(sel) ||
+          (label
+            ? [...document.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]')]
+                .find((b) => norm(b.innerText || b.value) === label)
+            : null);
         if (!el) return false;
         const target = el.matches('button, a, input[type="button"], input[type="submit"]')
           ? el
@@ -1874,7 +1880,7 @@ async function clickSiteButton(tabId, selector) {
         target.click();
         return true;
       },
-      args: [selector],
+      args: [selector, text],
     });
     return res.some((r) => r.result === true);
   } catch (e) {
@@ -1956,7 +1962,7 @@ async function reconcileFromSite() {
       lastUrl = loaded?.url || lastUrl;
       const ready = loaded?.status === 'complete' && /Aid_list/i.test(loaded.url || '');
       const dueAgain = clicks === 1 && Date.now() - lastClickAt > 15000;
-      if (ready && (clicks === 0 || dueAgain) && (await clickSiteButton(tab.id, SEARCH_BUTTON))) {
+      if (ready && (clicks === 0 || dueAgain) && (await clickSiteButton(tab.id, SEARCH_BUTTON, SEARCH_BUTTON_TEXT))) {
         clicks += 1;
         lastClickAt = Date.now();
         buttonFound = true;
@@ -1978,7 +1984,7 @@ async function reconcileFromSite() {
 
   if (!call) {
     log(
-      `⚠ רשימת הבקשות לא נטענה מהאתר (דף: ${lastUrl || '?'}, כפתור החיפוש ${SEARCH_BUTTON}: ` +
+      `⚠ רשימת הבקשות לא נטענה מהאתר (דף: ${lastUrl || '?'}, כפתור "${SEARCH_BUTTON_TEXT}": ` +
         `${buttonFound ? 'נלחץ' : 'לא נמצא'}, קריאות שנראו: ${[...new Set(seenCalls)].join(', ') || 'אין'})`
     );
     await persistLog();
