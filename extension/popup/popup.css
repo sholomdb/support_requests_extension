@@ -513,3 +513,62 @@ label input {
   white-space: nowrap;
   min-width: 0;
 }
+
+/* 🔑 התחבר in the header, with its city drop-down. */
+.login-wrap {
+  position: relative;
+}
+
+.btn.login-btn {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 4px 10px;
+  background: #4a90d9;
+  color: #fff;
+  border-color: #4a90d9;
+  white-space: nowrap;
+}
+
+.btn.login-btn:hover {
+  background: #3a7bc8;
+}
+
+.login-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 150px;
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+}
+
+.login-menu.hidden {
+  display: none;
+}
+
+.login-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  text-align: right;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.login-menu button:hover {
+  background: #eef4fb;
+}
+
+.login-menu button.muted {
+  color: #888;
+}

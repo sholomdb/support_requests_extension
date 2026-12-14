@@ -10,6 +10,10 @@
   <header>
     <h1>מזין בקשות סיוע</h1>
     <div class="header-right">
+      <div class="login-wrap">
+        <button class="btn login-btn" id="loginBtn" type="button" aria-haspopup="true" aria-expanded="false" title="התחברות לאתר עם ת.ז./סיסמה מההגדרות וקוד SMS – בחר עיר">🔑 התחבר ▾</button>
+        <ul class="login-menu hidden" id="loginMenu" role="menu"></ul>
+      </div>
       <span id="appVersion" class="app-version"></span>
       <a href="#" id="openOptions" title="הגדרות">⚙️</a>
     </div>
@@ -67,9 +71,6 @@
   <section class="card hidden" id="navSection">
     <h2>ניווט באתר</h2>
     <p class="hint" id="pageStatus">טוען מצב דף...</p>
-    <div class="actions">
-      <button class="btn primary" id="loginBtn" title="התחברות לאתר עם ת.ז./סיסמה מההגדרות וקוד SMS">🔑 התחבר</button>
-    </div>
   </section>
 
   <section class="card hidden" id="mappingSection">

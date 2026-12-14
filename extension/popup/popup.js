@@ -8,7 +8,7 @@ import {
   getBudgetSourceRemaining,
   saveBudgetSourceRemaining,
 } from '../shared/storage.js';
-import { formatCurrency, normalizeText, normalizeCity, normalizeIdNumber, sleep } from '../shared/utils.js';
+import { formatCurrency, normalizeText, normalizeIdNumber, sleep } from '../shared/utils.js';
 import {
   collectMappingQueue,
   buildRow,
@@ -186,7 +186,13 @@ async function init() {
   });
   $('loadAnotherFileBtn').addEventListener('click', chooseExcelFile);
   $('refreshBtn').addEventListener('click', refreshAll);
-  $('loginBtn').addEventListener('click', loginToSite);
+  $('loginBtn').addEventListener('click', toggleLoginMenu);
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.login-wrap')) hideLoginMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideLoginMenu();
+  });
   // A list read left over from a panel that was closed mid-way: take its hook out.
   unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
@@ -1374,32 +1380,52 @@ async function readBalancesOnLoad() {
   }
 }
 
-/** Picks which city's credentials to log in with: the current file's city, else the only
- * configured one, else asks the operator to choose. Returns { city, loginId, password } or null. */
-async function pickLoginCredentials() {
+function hideLoginMenu() {
+  $('loginMenu').classList.add('hidden');
+  $('loginBtn').setAttribute('aria-expanded', 'false');
+}
+
+/** "🔑 התחבר": a drop-down of the cities that have a password in Settings - one click logs
+ * in to the chosen city (the loaded file doesn't decide). */
+async function toggleLoginMenu() {
+  const menu = $('loginMenu');
+  if (!menu.classList.contains('hidden')) {
+    hideLoginMenu();
+    return;
+  }
   const creds = await getCityCredentials();
-  const configured = Object.keys(creds).filter((c) => creds[c]);
-  if (!configured.length) {
-    alert('לא הוגדרו סיסמאות. הזן ת.ז. וסיסמה לכל עיר בהגדרות.');
+  const cities = Object.keys(creds).filter((c) => creds[c]);
+  menu.replaceChildren();
+  const item = (text, onClick, cls = '') => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = text;
+    if (cls) b.className = cls;
+    b.addEventListener('click', () => {
+      hideLoginMenu();
+      onClick();
+    });
+    li.append(b);
+    menu.append(li);
+  };
+  if (!cities.length) {
+    item('לא הוגדרו סיסמאות – פתח את ההגדרות', () => chrome.runtime.openOptionsPage(), 'muted');
+  } else {
+    for (const city of cities) item(city, () => loginToSite(city));
+  }
+  menu.classList.remove('hidden');
+  $('loginBtn').setAttribute('aria-expanded', 'true');
+}
+
+/** The login id + password saved for `city`, or null (after telling the operator what's missing). */
+async function loginCredentialsFor(city) {
+  const creds = await getCityCredentials();
+  if (!creds[city]) {
+    alert(`אין סיסמה לעיר ${city} – הגדר בהגדרות.`);
     return null;
   }
-  let city = null;
-  const fileCity = session?.parsedFile?.city;
-  if (fileCity) {
-    city =
-      configured.find(
-        (c) =>
-          normalizeCity(c) === normalizeCity(fileCity) ||
-          normalizeCity(settings.cities?.[c]?.siteSearch) === normalizeCity(fileCity)
-      ) || null;
-  }
-  if (!city) city = configured.length === 1 ? configured[0] : null;
-  if (!city) {
-    const choice = prompt(`עבור איזו עיר להתחבר?\n${configured.map((c, i) => `${i + 1}. ${c}`).join('\n')}`);
-    const idx = Number(choice) - 1;
-    city = configured[idx] || configured.find((c) => c === (choice || '').trim());
-  }
-  if (!city) return null;
   // Reload settings from storage - the side panel keeps its `settings` from when it opened,
   // so a login id saved afterward wouldn't be visible in the cached copy.
   settings = await loadSettings();
@@ -1413,8 +1439,8 @@ async function pickLoginCredentials() {
 
 /** Logs in to FormTitan via the 2-step SMS flow using stored credentials, and stores the
  * resulting session tokens (ftAuth) for direct API calls. */
-async function loginToSite() {
-  const cred = await pickLoginCredentials();
+async function loginToSite(city) {
+  const cred = await loginCredentialsFor(city);
   if (!cred) return;
   try {
     log(`מבקש קוד SMS עבור ${cred.city}…`);
