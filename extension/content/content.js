@@ -1730,6 +1730,38 @@ async function selectBudget(group, labelIndex, budgetSiteValue, itemSearchSelect
   };
 }
 
+/** Reads the item cards the catalog currently shows ([{ name, price }]) so the side panel can
+ * tell the operator when its catalog is out of date. A card is `<root>-Col<n>i<m>`; its caption
+ * is the e291 element and its מחיר מירבי the e296 one (the same fields the site's item-list
+ * response carries). Cards without both are skipped - the panel only compares what was read. */
+function readCatalogCards(repeaterRootId) {
+  const out = [];
+  const seen = new Set();
+  for (const card of visibleRepeaterItems(repeaterRootId)) {
+    const nameEl = card.querySelector('[id*="e291"]');
+    const priceEl = card.querySelector('[id*="e296"]');
+    const name = normalizeText(nameEl?.textContent);
+    if (!name || !priceEl || seen.has(name)) continue;
+    seen.add(name);
+    const digits = String(priceEl.textContent || '').replace(/[^\d]/g, '');
+    out.push({ name, price: digits ? Number(digits) : null });
+  }
+  return out;
+}
+
+/** Waits (briefly) for the catalog's card list to stop growing, then reads it. */
+async function readCatalogCardsSettled(repeaterRootId, maxMs = 3000) {
+  let last = -1;
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    const n = visibleRepeaterItems(repeaterRootId).length;
+    if (n > 0 && n === last) break;
+    last = n;
+    await sleep(300);
+  }
+  return readCatalogCards(repeaterRootId);
+}
+
 async function fillCatalogPage(prepared, selectors, delayMs, searchWaitMs) {
   const s = selectors.step2 || {};
   const results = [];
@@ -1744,6 +1776,15 @@ async function fillCatalogPage(prepared, selectors, delayMs, searchWaitMs) {
 
   // Don't try to pick an item if the budget didn't actually select - the catalog
   // won't be there.
+  // Before the item search filters it, the catalog shows the budget's items - read them so
+  // the side panel can compare them with its own catalog. Never fails the step.
+  let catalogCards = [];
+  if (budget.ok) {
+    try {
+      catalogCards = await readCatalogCardsSettled(s.itemRepeaterRoot);
+    } catch (e) {}
+  }
+
   if (budget.ok && itemLabel) {
     await sleep(delayMs);
     const itemResult = await clickCatalogItem(
@@ -1756,7 +1797,7 @@ async function fillCatalogPage(prepared, selectors, delayMs, searchWaitMs) {
     results.push({ field: 'item', label: 'פריט', value: itemLabel, ...itemResult });
   }
 
-  return buildStepResult(2, 'CATALOG', results);
+  return buildStepResult(2, 'CATALOG', results, { catalogCards });
 }
 
 async function fillWhoHowMPage(prepared, selectors, delayMs, searchWaitMs) {

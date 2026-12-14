@@ -27,6 +27,9 @@ import {
 import { saveMapping, MAP_TYPES, MAP_TYPE_LABELS, migrateBudgetSourceToLabelKeys, getAllMappings } from '../shared/mappings.js';
 import { buildSmsRequest, buildVerifyRequest, parseVerifyResponse } from '../shared/ft-login.js';
 import { getCityCredentials } from '../shared/storage.js';
+import { loadCatalogOverrides, refreshCatalogsFromSite, describeRefreshResult } from '../shared/catalog-sync.js';
+import { activeCatalog } from '../shared/catalog-data.js';
+import { compareSiteCards } from '../shared/catalog-response.js';
 
 let settings = null;
 let session = null;
@@ -143,6 +146,9 @@ const $ = (id) => document.getElementById(id);
 
 async function init() {
   settings = await loadSettings();
+  // Catalogs fetched from the site replace the built-in ones - apply them before any
+  // pipeline/mapping code reads the catalog.
+  await loadCatalogOverrides();
   await migrateBudgetSourceToLabelKeys();
   session = await getSession();
 
@@ -163,6 +169,7 @@ async function init() {
   $('loadAnotherFileBtn').addEventListener('click', () => $('fileInput').click());
   $('loginBtn').addEventListener('click', loginToSite);
   $('readBalancesBtn').addEventListener('click', readBudgetSourceBalances);
+  $('refreshCatalogsBtn').addEventListener('click', refreshCatalogs);
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
@@ -1047,6 +1054,7 @@ async function fillCurrentStep(stepOverride) {
       const result = await sendToContent(fillPayload);
       logFillResult(result, step);
       if (step === 3) submitAmount = acceptSiteCap(result, request);
+      if (step === 2) checkCatalogFreshness(request.fields?.budgetSiteValue, result?.catalogCards);
       fieldsOk = allFieldsOk(result);
     }
 
@@ -1230,6 +1238,56 @@ async function readBudgetSourceBalances() {
     log(`שגיאה בקריאת יתרות: ${err.message}`);
     await persistLog();
   }
+}
+
+/** Downloads every budget's item list + prices from the site and makes it the catalog in use,
+ * then re-validates the loaded file against it (new unknown items go through the usual
+ * mapping prompt). Needs the 🔑 login session. */
+async function refreshCatalogs() {
+  const btn = $('refreshCatalogsBtn');
+  btn.disabled = true;
+  try {
+    log('מעדכן קטלוגים מהאתר…');
+    const fetchApi = (request) => sendToContent({ type: 'API_FETCH', request });
+    const results = await refreshCatalogsFromSite({ fetchApi });
+    for (const r of results) log(describeRefreshResult(r));
+    const updated = results.filter((r) => r.ok).length;
+    log(updated === results.length
+      ? `✓ כל ${updated} הקטלוגים עודכנו מהאתר`
+      : `עודכנו ${updated} מתוך ${results.length} קטלוגים – השאר נשארו כמו שהיו`);
+
+    if (updated && session?.parsedFile) {
+      const { queue } = await collectMappingQueue(session.parsedFile.rows, session.parsedFile.fileId, settings);
+      if (queue.length) await resolveMappingQueueInteractive(queue);
+      session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
+      showFileUI(session);
+      showCurrentRow();
+      log('השורות נבדקו מחדש מול הקטלוגים המעודכנים');
+    }
+  } catch (e) {
+    log(`עדכון קטלוגים נכשל: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+  await persistLog();
+}
+
+// Budgets already reported as out of date in this side-panel session (one warning each).
+const staleCatalogReported = new Set();
+
+/** Compares the item cards the site showed for the budget (step 2) with the catalog in use
+ * and warns, once per budget, when the site lists items the catalog lacks or other prices. */
+function checkCatalogFreshness(budget, cards) {
+  if (!budget || !cards?.length || staleCatalogReported.has(budget)) return;
+  const local = activeCatalog()[budget];
+  if (!local) return;
+  const cmp = compareSiteCards(cards, local);
+  if (!cmp.stale) return;
+  staleCatalogReported.add(budget);
+  const parts = [];
+  if (cmp.missing.length) parts.push(`באתר ולא בקטלוג: ${cmp.missing.join(', ')}`);
+  if (cmp.priced.length) parts.push(`מחיר שונה: ${cmp.priced.map((p) => `${p.name} (אתר ${p.site}, קטלוג ${p.local ?? 'ללא'})`).join(', ')}`);
+  log(`⚠ הקטלוג של "${budget}" לא מעודכן – ${parts.join(' | ')}. לחץ "📚 עדכן קטלוגים מהאתר"`);
 }
 
 /** Picks which city's credentials to log in with: the current file's city, else the only

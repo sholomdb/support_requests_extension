@@ -406,7 +406,7 @@ export function buildRow(rawRow, resolvedMap, fileId) {
   const item = fields.itemSiteValue;
   if (budget && item) {
     if (isCatalogBudget(budget) && !budgetHasItem(budget, item)) {
-      errors.push({ field: 'item', reason: `הפריט "${item}" לא קיים בתקציב "${budget}"` });
+      errors.push({ field: 'item', reason: `הפריט "${item}" לא קיים בתקציב "${budget}" (אם הוא קיים באתר – לחץ "📚 עדכן קטלוגים מהאתר")` });
     }
     const catPrice = catalogMaxPrice(budget, item);
     if (catPrice != null) fields.itemMaxPrice = catPrice;

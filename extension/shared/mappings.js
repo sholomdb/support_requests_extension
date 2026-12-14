@@ -149,7 +149,10 @@ export const HARDCODED_SUGGESTIONS = {
   [MAP_TYPES.familyClassification]: ['משפחה עם זוג הורים', 'משפחה עם הורה עצמאי  (חד הוריות)', 'זוג ללא ילדים', 'בודד'],
   [MAP_TYPES.maritalStatus]: MARITAL_OPTIONS,
   [MAP_TYPES.sector]: SECTOR_OPTIONS,
-  [MAP_TYPES.item]: catalogItemNames(),
+  // A getter so catalogs fetched from the site (setCatalogOverrides) show up once loaded.
+  get [MAP_TYPES.item]() {
+    return catalogItemNames();
+  },
   [MAP_TYPES.budgetSource]: [],
 };
 

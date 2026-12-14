@@ -269,7 +269,21 @@ by [`scripts/gen-catalog-data.mjs`](../scripts/gen-catalog-data.mjs) from the si
 `budget label -> { item name: מחיר מירבי }` (price `null` = listed but no limit). Edit
 the `.txt` files and re-run `node scripts/gen-catalog-data.mjs` to update it.
 
-To refresh a budget straight from the site, save the CATALOG item-list response (DevTools →
+**From the side panel:** "📚 עדכן קטלוגים מהאתר" (needs the 🔑 login) asks the site for each
+budget's full item list - the same `get/sfmapping` e421 read the site sends when a budget is
+chosen, with an empty search text - via [`catalog-sync.js`](../extension/shared/catalog-sync.js).
+A budget whose answer parses and whose items all belong to it is stored in
+`chrome.storage.local.siteCatalogs` and from then on overrides that budget's built-in list
+(`setCatalogOverrides`); budgets that fail keep their current list. The log lists what changed,
+and a loaded file is re-validated against the new catalogs.
+
+**While filling:** step 2 reads the item cards the site shows right after the budget is chosen
+(caption `e291`, price `e296`) and the side panel compares them with the catalog in use
+(`compareSiteCards`). Items on the site that the catalog lacks, or a different price, produce one
+"⚠ הקטלוג … לא מעודכן" log line per budget. If too few card names match, the page was probably
+not read correctly and nothing is reported.
+
+**From a saved response (repo files):** to refresh a budget straight from the site, save the CATALOG item-list response (DevTools →
 Network → the `get/sfmapping` call that lists the items after choosing the budget) and run
 `node scripts/import-catalog-response.mjs "<budget>" <response-file>` (budget as in the
 `.txt` file name, e.g. `שלמ`). It rewrites that budget's `.txt` and regenerates the data.

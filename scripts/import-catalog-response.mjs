@@ -15,36 +15,12 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { parseCatalogResponse } from '../extension/shared/catalog-response.js';
+
+export { parseCatalogResponse };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CAT_DIR = path.join(ROOT, 'extension/catalogs');
-
-const normalizeText = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
-const first = (values, frag) => {
-  const key = Object.keys(values || {}).find((k) => k.includes(frag));
-  return key ? values[key]?.[0] : undefined;
-};
-
-// Field fragments inside a CATALOG item record (view:p239#-#p239:s287:<fragment>).
-const F_NAME = 'e291:TYPO_TEXT';
-const F_BUDGETS = '2614ad92-1375-49d5-a6e4-f3b961f6a291'; // "budgetA;budgetB;…" allowed for the item
-const F_PRICE = 'e296:TYPO_TEXT'; // in the record's child: מחיר מירבי
-
-/** Parses a CATALOG response into [{ name, price, budgets }]. Exported for tests. */
-export function parseCatalogResponse(text) {
-  const json = typeof text === 'string' ? JSON.parse(text) : text;
-  const lists = Object.values(json?.data?.complex || {}).filter(Array.isArray);
-  const records = lists.find((l) => l.some((r) => first(r?.values, F_NAME) != null)) || [];
-  return records.map((r) => {
-    const child = Object.values(r.childrens || {}).flat()[0]?.values || {};
-    const price = first(child, F_PRICE);
-    return {
-      name: normalizeText(first(r.values, F_NAME)),
-      price: typeof price === 'number' ? price : (price == null || price === '' ? null : Number(price)),
-      budgets: String(first(r.values, F_BUDGETS) || '').split(';').map(normalizeText).filter(Boolean),
-    };
-  }).filter((it) => it.name);
-}
 
 /** Renders items in the extension/catalogs .txt format (name, price line, blank line). */
 export function renderCatalogTxt(items) {

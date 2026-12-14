@@ -1,3 +1,4 @@
+import { loadCatalogOverrides } from '../shared/catalog-sync.js';
 import { loadSettings, saveSettings, BUDGET_LABELS } from '../shared/config.js';
 import {
   listMappingsFlat,
@@ -37,6 +38,7 @@ let settings = null;
 
 async function init() {
   settings = await loadSettings();
+  await loadCatalogOverrides(); // site-fetched catalogs feed the item category list
   cityCredentials = await getCityCredentials();
   await migrateBudgetSourceToLabelKeys();
   renderCities();
