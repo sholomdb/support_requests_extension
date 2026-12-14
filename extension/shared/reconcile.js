@@ -1,9 +1,9 @@
 /**
  * Reconciliation: after a run, compare what the Excel asked for with the request list the
- * site exports ("רשימת הבקשות", CSV/Excel), per ת.ז., and make a corrections file for what's
- * missing. Pure functions - the popup reads the files and renders the report.
+ * site holds ("רשימת הבקשות", read from the Aid_list page), per ת.ז., and make a corrections
+ * file for what's missing. Pure functions - the popup reads the list and renders the report.
  *
- * Matching is by ת.ז. (the export has no date or source to tie a site request to a run), so
+ * Matching is by ת.ז. (the list has no date or source to tie a site request to a run), so
  * the site list should cover the same run: requests from an earlier file for the same person
  * show up as excess, and requests for people not in the file are only counted (notInFile).
  */

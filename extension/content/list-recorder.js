@@ -1,14 +1,14 @@
 /**
- * "🎙 למד את רשימת הבקשות" - a short-lived recorder in the site page's own JS world (MAIN).
+ * "📥 בדיקת התאמה מול האתר" - a short-lived hook in the site page's own JS world (MAIN).
  *
- * The side panel injects this only while the operator is recording (into the open tab, and
- * as a temporary document_start script for pages loaded meanwhile), and removes it when they
- * finish. It watches the page's own fetch/XHR calls to the site and keeps each call's URL,
- * request body and response body - never its headers, which carry the login. The panel
- * drains the kept calls every second or so and picks out the one that returned the request
- * list (see shared/list-capture.js, shared/site-list.js).
+ * The side panel injects this only while it reads the request list (as a temporary
+ * document_start script for the list page it opens), and removes it when done. It watches
+ * the page's own fetch/XHR calls to the site and keeps each call's URL, request body and
+ * response body - never its headers, which carry the login. The panel drains the kept calls
+ * every second or so and picks out the one that returned the request list
+ * (see shared/site-list.js).
  *
- * "📥 בדיקת התאמה מול האתר" also leaves an instruction in this tab's sessionStorage
+ * The panel also leaves an instruction in this tab's sessionStorage
  * (REWRITE_KEY, set before it opens the list page): set a field in one call's request body -
  * the list call's "from date" - before the page sends it. rewriteBody is a copy of
  * shared/site-list.js rewriteBody (a page script can't import it).
