@@ -502,7 +502,7 @@ function showFileUI(sess) {
   $('pipelineStatus').textContent =
     issues.length ? `⚠ ${issues.join(', ')}` : '✓ כל השורות מוכנות למילוי';
 
-  if (!$('reconcileFromDate').value) $('reconcileFromDate').value = localDateISO(sess.startedAt);
+  if (!$('reconcileFromDate').value) $('reconcileFromDate').value = defaultReconcileFromDate();
 
   const city = parsed.city;
   $('loginId').textContent = findCityLoginId(settings.cities, city) || '(לא הוגדר – פתח את ההגדרות)';
@@ -1808,6 +1808,13 @@ function localDateISO(ts) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The check's default "from" date: two days before today (the operator can change it). */
+function defaultReconcileFromDate() {
+  const d = new Date();
+  d.setDate(d.getDate() - 2);
+  return localDateISO(d);
+}
+
 const SITE_LIST_TIMEOUT_MS = 45000;
 
 /**
@@ -1829,7 +1836,7 @@ async function reconcileFromSite() {
     alert('פתח את האתר בלשונית (ולהתחבר) ונסה שוב');
     return;
   }
-  const fromDate = $('reconcileFromDate').value || localDateISO(session.startedAt);
+  const fromDate = $('reconcileFromDate').value || defaultReconcileFromDate();
   const btn = $('reconcileSiteBtn');
   btn.disabled = true;
   btn.textContent = '⏳ קורא את הרשימה מהאתר…';
