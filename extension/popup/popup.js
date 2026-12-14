@@ -37,6 +37,7 @@ import {
   RECON_STATUS,
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
+import { idForms, pickListCalls, buildCaptureFile } from '../shared/list-capture.js';
 
 let settings = null;
 let session = null;
@@ -49,6 +50,10 @@ let rowFilter = 'all';
 const addedDuringRun = new Set();
 // The last "🔍 בדיקת התאמה" result (not persisted - re-run it from a fresh site export).
 let reconResult = null;
+// The running "🎙 למד את רשימת הבקשות" recording, or null.
+let listRec = null;
+const LIST_REC_SCRIPT_ID = 'ftListRecorder';
+const LIST_REC_MAX_MS = 10 * 60 * 1000;
 
 /** A request can be filled if its data is complete. Out-of-budget rows ARE fillable on
  * demand ("מלא בקשה") - only unresolved/invalid rows (missing data) are blocked. */
@@ -179,6 +184,9 @@ async function init() {
   $('loginBtn').addEventListener('click', loginToSite);
   $('readBalancesBtn').addEventListener('click', readBudgetSourceBalances);
   $('refreshCatalogsBtn').addEventListener('click', refreshCatalogsNow);
+  $('learnListBtn').addEventListener('click', toggleListRecording);
+  // A recording left over from a panel that was closed mid-way: take its hook out.
+  unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
@@ -1625,6 +1633,156 @@ function exportSessionFile() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(logRows), 'Log');
   const safeName = (session.parsedFile.fileName || 'export').replace(/\.xlsx?$/i, '');
   XLSX.writeFile(wb, `${safeName}_export.xlsx`);
+}
+
+async function unregisterListRecorder() {
+  try {
+    await chrome.scripting.unregisterContentScripts({ ids: [LIST_REC_SCRIPT_ID] });
+  } catch (e) {
+    // not registered - nothing to remove
+  }
+}
+
+async function siteTabIds() {
+  const tabs = await chrome.tabs.query({ url: 'https://ifcjil.formtitan.com/*' });
+  return tabs.map((t) => t.id);
+}
+
+/** Runs `func` in the site page's own JS world, in every frame of every site tab. */
+async function inSitePages(func) {
+  const out = [];
+  for (const tabId of await siteTabIds()) {
+    try {
+      const res = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func });
+      out.push(...res.map((r) => r.result));
+    } catch (e) {
+      // tab closed / navigating - try again next poll
+    }
+  }
+  return out;
+}
+
+/**
+ * 🎙 למד את רשימת הבקשות: a one-time recording of the site call that returns the request list.
+ * The hook (content/list-recorder.js) goes into the open site tabs now, and - as a temporary
+ * document_start script - into pages that load while recording; finishing takes it out of
+ * both and downloads the file to send.
+ */
+async function toggleListRecording() {
+  if (listRec) {
+    await finishListRecording();
+    return;
+  }
+  if (!(await siteTabIds()).length) {
+    alert('פתח את האתר בלשונית (ולהתחבר) ונסה שוב');
+    return;
+  }
+  await unregisterListRecorder();
+  await chrome.scripting.registerContentScripts([
+    {
+      id: LIST_REC_SCRIPT_ID,
+      matches: ['https://ifcjil.formtitan.com/*'],
+      js: ['content/list-recorder.js'],
+      runAt: 'document_start',
+      allFrames: true,
+      world: 'MAIN',
+      persistAcrossSessions: false,
+    },
+  ]);
+  for (const tabId of await siteTabIds()) {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', files: ['content/list-recorder.js'] });
+    } catch (e) {
+      // a frame we can't reach - the registered script covers its next load
+    }
+  }
+  listRec = {
+    idSet: idForms((session?.parsedFile?.rows || []).map((r) => r.idNumber)),
+    calls: [],
+    seen: new Set(),
+    stopAt: Date.now() + LIST_REC_MAX_MS,
+    timer: null,
+  };
+  listRec.timer = setInterval(pollListRecording, 1200);
+  updateListRecordingUI();
+  log('🎙 הקלטה פעילה: פתח באתר את רשימת הבקשות (ואם יש כמה עמודים – עבור גם לעמוד הבא), ואז לחץ "סיים הקלטה"');
+  await persistLog();
+}
+
+async function drainListRecording(rec) {
+  const batches = await inSitePages(() => (window.__ftListRec ? window.__ftListRec.drain() : []));
+  const found = pickListCalls(batches.flat(), rec.idSet, rec.seen);
+  if (found.length) rec.calls.push(...found);
+  return found.length;
+}
+
+let listRecPolling = false;
+async function pollListRecording() {
+  const rec = listRec;
+  if (!rec || listRecPolling) return;
+  listRecPolling = true;
+  try {
+    if (Date.now() > rec.stopAt) {
+      log('🎙 ההקלטה הסתיימה אוטומטית אחרי 10 דקות');
+      await finishListRecording();
+      return;
+    }
+    if (await drainListRecording(rec)) updateListRecordingUI();
+  } finally {
+    listRecPolling = false;
+  }
+}
+
+function updateListRecordingUI() {
+  const btn = $('learnListBtn');
+  const status = $('learnListStatus');
+  if (!listRec) {
+    btn.textContent = '🎙 למד את רשימת הבקשות';
+    btn.classList.remove('danger');
+    status.classList.add('hidden');
+    return;
+  }
+  const n = listRec.calls.length;
+  btn.textContent = `■ סיים הקלטה (נמצאו ${n})`;
+  btn.classList.add('danger');
+  status.classList.remove('hidden');
+  status.textContent = n
+    ? `✓ נמצאה רשימת הבקשות (${n} קריאות). אם יש עמודים נוספים – עבור אליהם, ואז לחץ "סיים הקלטה".`
+    : '🎙 מקליט… פתח באתר את רשימת הבקשות.';
+}
+
+async function finishListRecording() {
+  const rec = listRec;
+  if (!rec) return;
+  clearInterval(rec.timer);
+  try {
+    await drainListRecording(rec); // calls that came in since the last poll
+  } finally {
+    listRec = null;
+    await unregisterListRecorder();
+    await inSitePages(() => window.__ftListRec?.uninstall());
+    updateListRecordingUI();
+  }
+  if (!rec.calls.length) {
+    log('🎙 ההקלטה הסתיימה – לא נמצאה רשימת הבקשות');
+    await persistLog();
+    alert('לא נמצאה רשימת הבקשות בהקלטה. לחץ שוב על הכפתור, פתח את הרשימה באתר בזמן ההקלטה, ורק אז סיים.');
+    return;
+  }
+  const file = buildCaptureFile(rec.calls, {
+    extensionVersion: chrome.runtime.getManifest().version,
+    fileName: session?.parsedFile?.fileName || '',
+  });
+  const blob = new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `הקלטת_רשימת_בקשות_${todayStamp()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  log(`🎙 ההקלטה נשמרה (${rec.calls.length} קריאות) – שלח את הקובץ שירד`);
+  await persistLog();
 }
 
 function startReconcile() {
