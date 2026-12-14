@@ -269,6 +269,11 @@ by [`scripts/gen-catalog-data.mjs`](../scripts/gen-catalog-data.mjs) from the si
 `budget label -> { item name: מחיר מירבי }` (price `null` = listed but no limit). Edit
 the `.txt` files and re-run `node scripts/gen-catalog-data.mjs` to update it.
 
+To refresh a budget straight from the site, save the CATALOG item-list response (DevTools →
+Network → the `get/sfmapping` call that lists the items after choosing the budget) and run
+`node scripts/import-catalog-response.mjs "<budget>" <response-file>` (budget as in the
+`.txt` file name, e.g. `שלמ`). It rewrites that budget's `.txt` and regenerates the data.
+
 It drives three things:
 - **Item categories** — `catalogItemNames()` (every distinct item across budgets) feeds
   the item picklist (`HARDCODED_SUGGESTIONS.item`); an Excel item exactly matching a catalog
