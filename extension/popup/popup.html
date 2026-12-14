@@ -39,7 +39,6 @@
     <p class="hint" id="pipelineStatus"></p>
     <div class="actions">
       <button class="btn" id="fixMappingsBtn" type="button">🔧 תקן מיפויים</button>
-      <button class="btn" id="exportBtn" type="button">⬇ ייצוא טבלה + יומן</button>
     </div>
     <div class="recon-launch">
       <label for="reconcileFromDate">בדיקת התאמה – בקשות באתר מתאריך:</label>
@@ -113,15 +112,14 @@
     </div>
     <p class="hint">מילוי שלב בודד (לחיצה ממלאת את השלב באתר):</p>
     <div class="step-tabs" id="stepTabs">
-      <button class="step-tab" data-step="1">מלא 1. MUTAV</button>
-      <button class="step-tab" data-step="2">מלא 2. CATALOG</button>
-      <button class="step-tab" data-step="3">מלא 3. WhoHowM</button>
+      <button class="step-tab" data-step="1" title="פותח בקשה חדשה באתר (דף הבית ← רשומה חדשה) וממלא את פרטי המוטב"><span class="step-num">1</span>מלא מוטב</button>
+      <button class="step-tab" data-step="2" title="בחירת הפריט בקטלוג (דף CATALOG)"><span class="step-num">2</span>מלא פריט</button>
+      <button class="step-tab" data-step="3" title="סכום, מקור תקציב ושליחה (דף WhoHowM)"><span class="step-num">3</span>מלא סכום ושלח</button>
     </div>
     <div class="actions">
       <button class="btn success" id="markSuccessBtn" title="סמן ידנית שהבקשה הושלמה (מעקף)">✓ סמן כהצלחה</button>
       <button class="btn danger" id="markFailureBtn" title="סמן ידנית שהבקשה נכשלה (מעקף)">✗ סמן ככישלון</button>
     </div>
-    <pre class="log" id="fillLog"></pre>
   </section>
 
   <section class="card hidden" id="rowListSection">
@@ -136,6 +134,14 @@
       </select>
     </div>
     <ul id="rowList" class="row-list"></ul>
+  </section>
+
+  <section class="card hidden" id="logSection">
+    <div class="file-info-header">
+      <h2>יומן</h2>
+      <button class="btn btn-sm" id="downloadLogBtn" type="button" title="הורדת היומן כקובץ טקסט">⬇ הורד יומן</button>
+    </div>
+    <pre class="log" id="fillLog"></pre>
   </section>
 
   <script src="../lib/xlsx.full.min.js"></script>

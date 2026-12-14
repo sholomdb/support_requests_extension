@@ -192,7 +192,7 @@ async function init() {
   $('mappingSiteValue').addEventListener('change', onMappingSiteValueChange);
   $('mappingAddSourceBtn').addEventListener('click', addSourceToList);
   $('fixMappingsBtn').addEventListener('click', fixMappings);
-  $('exportBtn').addEventListener('click', exportSessionFile);
+  $('downloadLogBtn').addEventListener('click', downloadLog);
   $('reconcileSiteBtn').addEventListener('click', reconcileFromSite);
   $('closeReconcileBtn').addEventListener('click', () => $('reconcileSection').classList.add('hidden'));
   $('correctionsBtn').addEventListener('click', downloadCorrectionsFile);
@@ -209,7 +209,8 @@ async function init() {
       const step = Number(tab.dataset.step);
       currentStep = step;
       updateStepTabs();
-      fillCurrentStep(step);
+      if (step === 1) fillStepOneInNewRecord();
+      else fillCurrentStep(step);
     });
   });
 
@@ -376,6 +377,9 @@ async function handleFileUpload(e) {
       session = null;
     }
 
+    // The sources' current balances: the budgets are planned with them, and they tell the
+    // account's city (for rows without a city).
+    await readBalancesOnLoad();
     parsed.rows = await withAccountCity(parsed.rows);
     // Validate against the site's current catalogs: refresh them before any row is checked.
     await refreshCatalogsOnLoad();
@@ -442,6 +446,7 @@ function showFileUI(sess) {
   $('progressSection').classList.remove('hidden');
   $('currentRowSection').classList.remove('hidden');
   $('rowListSection').classList.remove('hidden');
+  $('logSection').classList.remove('hidden');
 
   const parsed = sess.parsedFile;
   $('fileName').textContent = parsed.fileName;
@@ -1291,15 +1296,10 @@ async function finishStage(step, request, outcome, expected, timeoutReason) {
  * (if a file is loaded) re-plans the allocation so the row list reflects the fresh balances. */
 async function readBudgetSourceBalances() {
   try {
-    const res = await sendToContent({ type: 'CAPTURE_SOURCE_REMAINING', selectors: settings.selectors });
-    if (!res?.ok) {
-      log(`לא נקראו יתרות מקורות (${res?.reason || 'ודא שאתה בדף הבית עם טבלת הסעיפים'})`);
+    if (!(await captureBalances())) {
       await persistLog();
       return;
     }
-    await saveBudgetSourceRemaining(res.remaining);
-    const count = Object.keys(res.remaining).length;
-    log(`נקראו ${count} יתרות מקורות תקציב מדף הבית`);
 
     if (session?.parsedFile) {
       session = await finalizeUpload(session.parsedFile, session.parsedFile.fileId, session);
@@ -1311,6 +1311,51 @@ async function readBudgetSourceBalances() {
   } catch (err) {
     log(`שגיאה בקריאת יתרות: ${err.message}`);
     await persistLog();
+  }
+}
+
+/** Reads the balances table on the site's home page and stores it. Retries for a few
+ * seconds (right after the home page loads the table may not be there yet). */
+async function captureBalances(attempts = 1) {
+  let res = null;
+  for (let i = 0; i < attempts; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1500));
+    res = await sendToContent({ type: 'CAPTURE_SOURCE_REMAINING', selectors: settings.selectors });
+    if (res?.ok) break;
+  }
+  if (!res?.ok) {
+    log(`לא נקראו יתרות מקורות (${res?.reason || 'ודא שאתה בדף הבית עם טבלת הסעיפים'})`);
+    return false;
+  }
+  await saveBudgetSourceRemaining(res.remaining);
+  log(`נקראו ${Object.keys(res.remaining).length} יתרות מקורות תקציב מדף הבית`);
+  return true;
+}
+
+/** On every file load, before the budgets are planned: reads the balances from the site's
+ * home page (taking the open site tab there first if it's on another page of the site).
+ * Without an open, logged-in site tab the last balances read are used. */
+async function readBalancesOnLoad() {
+  try {
+    const tab = await getFormTitanTab();
+    if (!tab?.id) {
+      log('⚠ יתרות המקורות לא נקראו (אין לשונית של האתר) – משתמש ביתרות הקודמות. אפשר ללחוץ "💰 קרא יתרות מקורות" אחרי ההתחברות');
+      return;
+    }
+    if (pageFromTabUrl(tab.url) !== 'home') {
+      if (!/\/ftproject\/ifcjaid\//i.test(tab.url || '')) {
+        log('⚠ יתרות המקורות לא נקראו (האתר לא מחובר) – משתמש ביתרות הקודמות. אפשר ללחוץ "💰 קרא יתרות מקורות" אחרי ההתחברות');
+        return;
+      }
+      log('עובר לדף הבית לקריאת יתרות המקורות…');
+      if (!(await goHome())) {
+        log('⚠ יתרות המקורות לא נקראו – משתמש ביתרות הקודמות');
+        return;
+      }
+    }
+    if (!(await captureBalances(4))) log('⚠ משתמש ביתרות הקודמות');
+  } catch (e) {
+    log(`⚠ יתרות המקורות לא נקראו (${e.message}) – משתמש ביתרות הקודמות`);
   }
 }
 
@@ -1429,6 +1474,33 @@ async function newRecordAndWaitMutav() {
   const info = await getPageInfoForTab();
   log(`הטופס (MUTAV) לא נטען אחרי "רשומה חדשה" (הדף כרגע: ${info?.page || '?'} ${info?.url || ''})`);
   return false;
+}
+
+/** The "1 מלא מוטב" button: opens a new request on the site (home → "רשומה חדשה") and
+ * then fills step 1 there, so the מוטב never lands on a half-filled or old form. */
+async function fillStepOneInNewRecord() {
+  const request = session?.requests?.[session.currentIndex];
+  if (!request) return;
+  if (!isFillable(request)) {
+    log(`שורה זו דורשת תיקון (${request.status}): ${request.errors?.[0]?.reason || 'מיפוי חסר – השתמש ב"תקן מיפויים"'}`);
+    await persistLog();
+    return;
+  }
+  setAutomationRunning(true);
+  try {
+    log('פותח בקשה חדשה באתר…');
+    if (!(await goHome()) || !(await newRecordAndWaitMutav())) {
+      log('לא נפתחה בקשה חדשה – המילוי לא בוצע');
+      await persistLog();
+      return;
+    }
+    await fillCurrentStep(1);
+  } catch (e) {
+    log(`שגיאה: ${e.message}`);
+    await persistLog();
+  } finally {
+    setAutomationRunning(false);
+  }
 }
 
 /** Fills the request at session.currentIndex end to end: home → new record → fill
@@ -1599,38 +1671,27 @@ async function refreshPageStatus() {
   }
 }
 
-/** Builds an .xlsx (processed table + log) the operator can open outside the extension. */
-function exportSessionFile() {
-  if (!session?.requests?.length) {
-    alert('אין נתונים לייצוא');
+/** The log's ⬇ button: the whole log as a text file, oldest line first. */
+function downloadLog() {
+  const entries = session?.log || [];
+  const lines = entries.length
+    ? entries
+        .slice()
+        .reverse()
+        .map((l) => `[${new Date(l.ts).toLocaleString('he-IL')}] ${l.message}`)
+    : ($('fillLog').textContent || '').split('\n').filter((l) => l.trim()).reverse();
+  if (!lines.length) {
+    alert('היומן ריק');
     return;
   }
-  const tableRows = session.requests.map((r, i) => ({
-    '#': i + 1,
-    status: r.status,
-    step1: r.steps[1],
-    step2: r.steps[2],
-    step3: r.steps[3],
-    errors: (r.errors || []).map((e) => `${e.field}: ${e.reason}`).join('; '),
-    ...r.fields,
-  }));
-  let logRows = (session.log || []).map((l) => ({ time: l.ts, message: l.message }));
-  if (!logRows.length) {
-    // Fall back to the on-screen log (one entry per line) so the Log sheet reflects
-    // what the operator actually saw, even if session.log wasn't populated.
-    logRows = ($('fillLog').textContent || '')
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((line) => ({ time: '', message: line }));
-  }
-  if (!logRows.length) logRows = [{ time: '', message: '(אין יומן)' }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tableRows), 'Requests');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(logRows), 'Log');
-  const safeName = (session.parsedFile.fileName || 'export').replace(/\.xlsx?$/i, '');
-  XLSX.writeFile(wb, `${safeName}_export.xlsx`);
+  const blob = new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${baseFileName()}_יומן_${todayStamp()}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
 async function unregisterListRecorder() {

@@ -327,9 +327,7 @@ split "adds the same row again at the end" rather than interleaving. Requests ca
   the same message contract against the same `fields` shape; `pipeline.js` and
   `popup.js` would not need to change.
 
-## Exporting
+## Log download
 
-The "ייצוא טבלה + יומן" button in the side panel writes an `.xlsx` (via the already
-bundled SheetJS build) with the full processed `requests` table (raw values, resolved
-fields, per-step status, validation errors) on one sheet and the persisted fill log
-on another — openable outside the extension at any time, not just at the end.
+The log card at the bottom of the side panel has a "⬇ הורד יומן" button that writes the
+persisted fill log (oldest line first) as a UTF-8 text file.

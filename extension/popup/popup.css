@@ -191,9 +191,9 @@ header a {
   padding: 8px;
   border-radius: 6px;
   font-size: 11px;
-  max-height: 100px;
+  max-height: 220px;
   overflow: auto;
-  margin-top: 8px;
+  margin: 0;
   white-space: pre-wrap;
   unicode-bidi: plaintext;
   text-align: start;
@@ -460,4 +460,38 @@ label input {
 
 .recon-launch input {
   flex: 0 0 auto;
+}
+
+/* Step buttons: the step number as a round badge before the Hebrew label, so the
+   number sits on the right (RTL) and the three buttons read 1, 2, 3 from right to left. */
+.step-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #4a90d9;
+  color: #fff;
+  font-size: 10px;
+  font-weight: bold;
+  flex: 0 0 auto;
+}
+
+.step-tab.active .step-num {
+  background: #fff;
+  color: #4a90d9;
+}
+
+#downloadLogBtn {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 4px 8px;
 }
