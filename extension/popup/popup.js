@@ -1747,16 +1747,6 @@ function renderReconcile() {
     }
     list.appendChild(reconItem(p.status, `${RECON_STATUS_LABELS[p.status]} – ${p.name} (${p.idNumber})`, detail));
   }
-  const renamed = r.people.filter((p) => p.nameDiffers);
-  if (renamed.length) {
-    list.appendChild(
-      reconItem(
-        'names',
-        `שם שונה באתר לאותה ת.ז. (${renamed.length}) – כדאי לוודא שהת.ז. באקסל נכונה`,
-        renamed.map((p) => `${p.name} ← באתר: ${p.siteName} (${p.idNumber})`).join(' · ')
-      )
-    );
-  }
   if (sm.notInFile) {
     list.appendChild(
       reconItem('info', `${sm.notInFile} בקשות באתר לת.ז. שאינן בקובץ (${ils(sm.notInFileAmount)}) – לא נבדקו`)

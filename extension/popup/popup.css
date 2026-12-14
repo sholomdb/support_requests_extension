@@ -436,7 +436,6 @@ label input {
 .recon-list li.excess { border-right: 3px solid #8e44ad; }
 .recon-list li.submittedMismatch,
 .recon-list li.itemMismatch { border-right: 3px solid #d68910; }
-.recon-list li.names,
 .recon-list li.reserve,
 .recon-list li.info { border-right: 3px solid #95a5a6; color: #555; }
 

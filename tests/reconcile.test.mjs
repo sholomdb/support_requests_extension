@@ -148,24 +148,6 @@ describe('reconcile', () => {
     assert.equal(res.people.length, 1);
   });
 
-  test('a different name on the site is flagged; spelling variants are not', () => {
-    const res = run(
-      [
-        excel('700000006', 300, { first: 'דוד', last: 'ישראלי' }),
-        excel('710000004', 300, { first: 'מרים', last: 'גולדשטין' }),
-        excel('720000002', 400, { first: 'שירה', last: 'גבאי' }),
-        excel('730000000', 400, { first: 'נועה', last: 'בן חיים' }),
-      ],
-      [
-        siteRow('700000006', 300, { name: 'משה ישראלי' }),
-        siteRow('710000004', 300, { name: 'מרים גולדשטיין' }),
-        siteRow('720000002', 400, { name: "שירה ג'באי" }),
-        siteRow('730000000', 400, { name: 'נועה בן חיים כהן' }),
-      ]
-    );
-    assert.deepEqual(res.people.filter((p) => p.nameDiffers).map((p) => p.idNumber), ['700000006']);
-  });
-
   test('a missing amount goes on the row of the item that is short', () => {
     const bed = excel('444444442', 1000, { item: 'מיטה' });
     const food = excel('444444442', 500, { item: 'מזון' });

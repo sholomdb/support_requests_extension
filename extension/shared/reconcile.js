@@ -85,28 +85,6 @@ export function parseSiteRequests(objects) {
   return { rows: out, hasItems: Boolean(col.item) };
 }
 
-/** Name words, for a loose same-person check: order, ' ` " and the vowel letters י/ו don't
- * matter (גולדשטין ~ גולדשטיין, גבאי ~ ג'באי). */
-function nameWords(s) {
-  return new Set(
-    normalizeText(s)
-      .replace(/['`"׳״]/g, '')
-      .replace(/-/g, ' ')
-      .split(' ')
-      .filter(Boolean)
-      .map((w) => w.replace(/[יו]/g, '') || w)
-  );
-}
-
-/** True when neither name's words contain the other's (so "נועה בן חיים כהן" ~ "נועה בן חיים"). */
-function namesDiffer(a, b) {
-  const A = nameWords(a);
-  const B = nameWords(b);
-  if (!A.size || !B.size) return false;
-  const within = (x, y) => [...x].every((w) => y.has(w));
-  return !within(A, B) && !within(B, A);
-}
-
 /**
  * Compares, per ת.ז., the Excel's amounts with the site's (cancelled site requests left out).
  *
@@ -145,7 +123,6 @@ export function reconcile({ expected, site, siteHasItems = true, submitted = nul
     const diff = siteSum - expectedSum;
     const tolerance = p.site.length; // at most 1 NIS kept back per request
     const excelName = normalizeText(`${first.firstName || ''} ${first.lastName || ''}`);
-    const siteName = p.site[0]?.name || '';
 
     // Per item (when the export has items): what each item is short or over.
     const items = new Map();
@@ -188,8 +165,7 @@ export function reconcile({ expected, site, siteHasItems = true, submitted = nul
     people.push({
       idNumber: p.idNumber,
       name: excelName,
-      siteName,
-      nameDiffers: Boolean(siteName) && namesDiffer(excelName, siteName),
+      siteName: p.site[0]?.name || '',
       excelRows: p.excel.map((e) => e.excelRow),
       expected: expectedSum,
       site: siteSum,
@@ -225,7 +201,6 @@ export function reconcile({ expected, site, siteHasItems = true, submitted = nul
     itemMismatch: count(RECON_STATUS.ITEM_MISMATCH),
     reserve: count(RECON_STATUS.RESERVE),
     ok: count(RECON_STATUS.OK),
-    namesDiffer: people.filter((p) => p.nameDiffers).length,
     notInFile: notInFile.length,
     notInFileAmount: notInFile.reduce((t, s) => t + s.amount, 0),
     cancelled: site.filter((s) => s.cancelled).length,
@@ -324,7 +299,6 @@ export function reportSheetRows(result) {
     'ת.ז.': p.idNumber,
     'שם באקסל': p.name,
     'שם באתר': p.siteName,
-    'שם שונה': p.nameDiffers ? 'כן' : '',
     'שורות באקסל': p.excelRows.join(', '),
     'סכום באקסל': p.expected,
     'סכום באתר': p.site,
