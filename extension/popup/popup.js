@@ -225,7 +225,6 @@ async function init() {
   });
 
   if (session?.parsedFile) restoreSession(session);
-  refreshPageStatus();
 }
 
 /** Batches the operator-facing mapping queue (from pipeline.collectMappingQueue) into
@@ -485,7 +484,6 @@ function restoreSession(sess) {
 
 function showFileUI(sess) {
   $('uploadSection').classList.add('hidden');
-  $('navSection').classList.remove('hidden');
   $('fileInfo').classList.remove('hidden');
   $('currentRowSection').classList.remove('hidden');
   $('rowListSection').classList.remove('hidden');
@@ -1321,7 +1319,6 @@ async function finishStage(step, request, outcome, expected, timeoutReason) {
       currentStep = step + 1;
       updateStepTabs();
     }
-    refreshPageStatus();
     return true;
   }
 
@@ -1331,7 +1328,6 @@ async function finishStage(step, request, outcome, expected, timeoutReason) {
   } else {
     log(`שלב ${step} נכשל – ${timeoutReason}`);
   }
-  refreshPageStatus();
   return false;
 }
 
@@ -1664,7 +1660,6 @@ async function runFillFromCurrent() {
     showCurrentRow();
     renderRowList();
     updateProgress();
-    refreshPageStatus();
   }
 }
 
@@ -1687,29 +1682,6 @@ async function overrideRequestStatus(status) {
   showCurrentRow();
   renderRowList();
   updateProgress();
-}
-
-async function refreshPageStatus() {
-  const el = $('pageStatus');
-  if (!el) return;
-  try {
-    const info = await getPageInfoForTab();
-    const labels = {
-      // Points at the SITE's own button - the panel no longer has one of its own.
-      home: 'דף הבית – לחץ "רשומה חדשה" באתר',
-      mutav: 'MUTAV – מילוי שלב 1',
-      catalog: 'CATALOG – מילוי שלב 2',
-      whohowm: 'WhoHowM – מילוי שלב 3',
-      unknown: 'FormTitan – הדף לא זוהה',
-    };
-    if (info?.ok && info.page) {
-      el.textContent = `✓ ${labels[info.page] || info.url}${info.frameId != null ? ` [פריים ${info.frameId}]` : ''}`;
-    } else {
-      el.textContent = info?.url || 'מחובר – רענן את הדף אם המילוי נכשל';
-    }
-  } catch {
-    el.textContent = 'פתח את אתר FormTitan (ifcjil.formtitan.com) בלשונית';
-  }
 }
 
 /** The log's ⬇ button: the whole log as a text file, oldest line first. */
