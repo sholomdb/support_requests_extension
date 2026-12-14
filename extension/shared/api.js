@@ -75,10 +75,10 @@ function requireAuth(auth) {
 
 /** JSON get/sfmapping request builder shared by the read lookups. `guid` is the page-instance
  * token some rule-driven lookups carry (null for the id lookup). */
-function getMappingRequest({ elemUID, ruleUID = null, processRule, guid = null, row, children }, auth) {
+function getMappingRequest({ elemUID, ruleUID = null, processRule, guid = null, row, children, rowKey, childKey }, auth) {
   const item = { ...row };
-  if (children) item.childrens = { list: { [uuid()]: children } };
-  const data = { list: { [uuid()]: item }, ruleUID, elemUID, guid };
+  if (children) item.childrens = { list: { [childKey || uuid()]: children } };
+  const data = { list: { [rowKey || uuid()]: item }, ruleUID, elemUID, guid };
   if (processRule) data.processRule = processRule;
   return {
     url: `${API_BASE}/get/sfmapping`,
@@ -86,6 +86,33 @@ function getMappingRequest({ elemUID, ruleUID = null, processRule, guid = null, 
     headers: { 'Content-Type': 'application/json', ...auth.headers },
     body: JSON.stringify({ data }),
   };
+}
+
+// The CATALOG item list (repeater s287): loaded by the site when a budget is chosen. Its row and
+// child keys are the repeater's own GUIDs (the same ones that key the response's complex list
+// and each item's price child), not per-request random ids.
+export const CATALOG_LIST = {
+  elemUID: '5426e44a-2b95-4ea1-81af-b18886d16e6f',
+  rowKey: '0a9e856c-065f-414d-86c9-5061e5034be7',
+  childKey: '81aa73d3-bf78-4fff-813b-91bf9463400f',
+};
+
+/** CATALOG item list for one budget - the exact read the site sends when a budget is chosen on
+ * the item-selection page. `budgetValue` is the site's picklist spelling (של"מ is "שלמ").
+ * The response's data.complex[CATALOG_LIST.rowKey] holds one record per item. */
+export async function buildCatalogListRequest(budgetValue, { auth } = {}) {
+  auth = auth || (await getFtAuth());
+  requireAuth(auth);
+  return getMappingRequest({
+    elemUID: CATALOG_LIST.elemUID,
+    rowKey: CATALOG_LIST.rowKey,
+    childKey: CATALOG_LIST.childKey,
+    row: { [`view:${CATALOG_GROUP}#-#${CATALOG_GROUP}:${FIELD_BUDGET_LABEL}:ftListValue`]: String(budgetValue) },
+    children: {
+      [`param#-#${BIND.paramBudgetLabel}`]: String(budgetValue),
+      [`param#-#${BIND.paramItemAllow}`]: 'true',
+    },
+  }, auth);
 }
 
 /** CATALOG item search (elemUID=e421): resolves an item's SF id + category + price cap from

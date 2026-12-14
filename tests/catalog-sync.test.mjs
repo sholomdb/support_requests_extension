@@ -30,7 +30,7 @@ function fakeSite(lists) {
     const body = JSON.parse(req.body);
     const row = Object.values(body.data.list)[0];
     const budget = row['view:p239#-#p239:e687:ftListValue'];
-    sent.push({ budget, search: row['view:p239#-#p239:e421'] });
+    sent.push({ budget, elemUID: body.data.elemUID, rowKey: Object.keys(body.data.list)[0], child: Object.values(row.childrens.list)[0] });
     const recs = lists[budget];
     return { ok: true, status: 200, text: recs ? listResponse(recs) : JSON.stringify({ status: 'success', data: {} }) };
   };
@@ -78,7 +78,14 @@ describe('refreshCatalogsFromSite', () => {
     });
     const results = await refreshCatalogsFromSite({ fetchApi, auth: AUTH, budgets: ['ניצולי שואה', 'של"מ', 'אזרחים ותיקים'], now: () => 'T' });
 
-    assert.ok(sent.every((s) => s.search === ''), 'asks for the whole list (empty search)');
+    // the exact request the site sends when a budget is chosen
+    assert.deepEqual(sent[0], {
+      budget: 'ניצולי שואה',
+      elemUID: '5426e44a-2b95-4ea1-81af-b18886d16e6f',
+      rowKey: '0a9e856c-065f-414d-86c9-5061e5034be7',
+      child: { 'param#-#fb183616-3946-40fb-a13b-326aa080fd42': 'ניצולי שואה', 'param#-#cd46524a-afc9-4827-a5f5-e19840dddf42': 'true' },
+    });
+    assert.equal(sent[1].budget, 'שלמ', 'של"מ is sent in the site spelling first');
     assert.deepEqual(results.map((r) => [r.budget, r.ok]), [['ניצולי שואה', true], ['של"מ', true], ['אזרחים ותיקים', false]]);
     assert.ok(results[0].diff.added.includes('פריט חדש'));
 
@@ -138,5 +145,30 @@ describe('compareSiteCards', () => {
     const r = compareSiteCards([{ name: 'צרכים רפואיים', price: 1 }, { name: 'x', price: 2 }, { name: 'a', price: 100 }], local);
     assert.equal(r.reliable, false);
     assert.equal(r.stale, false);
+  });
+});
+
+describe('buildCatalogListRequest', () => {
+  test('matches the request the site sends when a budget is chosen', async () => {
+    const { buildCatalogListRequest } = await import('../extension/shared/api.js');
+    const req = await buildCatalogListRequest('שלמ', { auth: AUTH });
+    assert.equal(req.url, 'https://ifcjil.formtitan.com/webprojects/get/sfmapping');
+    assert.equal(req.headers.kbgr8jmwl3r1ffbw3nilg, AUTH.headers.kbgr8jmwl3r1ffbw3nilg);
+    assert.deepEqual(JSON.parse(req.body), {
+      data: {
+        list: {
+          '0a9e856c-065f-414d-86c9-5061e5034be7': {
+            'view:p239#-#p239:e687:ftListValue': 'שלמ',
+            childrens: { list: { '81aa73d3-bf78-4fff-813b-91bf9463400f': {
+              'param#-#fb183616-3946-40fb-a13b-326aa080fd42': 'שלמ',
+              'param#-#cd46524a-afc9-4827-a5f5-e19840dddf42': 'true',
+            } } },
+          },
+        },
+        ruleUID: null,
+        elemUID: '5426e44a-2b95-4ea1-81af-b18886d16e6f',
+        guid: null,
+      },
+    });
   });
 });

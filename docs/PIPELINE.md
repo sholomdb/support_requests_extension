@@ -270,8 +270,9 @@ by [`scripts/gen-catalog-data.mjs`](../scripts/gen-catalog-data.mjs) from the si
 the `.txt` files and re-run `node scripts/gen-catalog-data.mjs` to update it.
 
 **From the side panel:** "📚 עדכן קטלוגים מהאתר" (needs the 🔑 login) asks the site for each
-budget's full item list - the same `get/sfmapping` e421 read the site sends when a budget is
-chosen, with an empty search text - via [`catalog-sync.js`](../extension/shared/catalog-sync.js).
+budget's full item list - the same `get/sfmapping` read the site sends when a budget is
+chosen (`buildCatalogListRequest`: elemUID `5426e44a…`, the s287 repeater's fixed row/child
+GUIDs, budget in the picklist spelling, so של"מ is sent as `שלמ`) - via [`catalog-sync.js`](../extension/shared/catalog-sync.js).
 A budget whose answer parses and whose items all belong to it is stored in
 `chrome.storage.local.siteCatalogs` and from then on overrides that budget's built-in list
 (`setCatalogOverrides`); budgets that fail keep their current list. The log lists what changed,

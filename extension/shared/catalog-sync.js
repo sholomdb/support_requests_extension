@@ -2,8 +2,7 @@
  * Refreshes the per-budget catalogs straight from the site (side panel "📚 עדכן קטלוגים").
  *
  * For each budget it sends the same get/sfmapping item-list read the site sends when a budget
- * is chosen on the item-selection page (the e421 item lookup with an empty search text, so the
- * whole list comes back), parses it (catalog-response.js) and keeps it in
+ * is chosen on the item-selection page (buildCatalogListRequest), parses it (catalog-response.js) and keeps it in
  * chrome.storage.local.siteCatalogs. Those fetched catalogs then override the built-in
  * catalog-data.js lists per budget (setCatalogOverrides) until cleared.
  *
@@ -12,7 +11,7 @@
  */
 import { BUDGET_LABELS } from './config.js';
 import { getFtAuth } from './ft-auth.js';
-import { buildItemSearchRequest, isAuthFailure } from './api.js';
+import { buildCatalogListRequest, isAuthFailure } from './api.js';
 import { activeCatalog, setCatalogOverrides } from './catalog-data.js';
 import { parseCatalogResponse, catalogFromItems, budgetRequestValues, diffCatalog } from './catalog-response.js';
 
@@ -61,7 +60,7 @@ export async function refreshCatalogsFromSite({ fetchApi, auth = null, budgets =
     let error = '';
     let catalog = null;
     for (const value of budgetRequestValues(budget)) {
-      const res = await fetchApi(await buildItemSearchRequest('', value, { auth }));
+      const res = await fetchApi(await buildCatalogListRequest(value, { auth }));
       if (!res?.ok) {
         error = res?.error || `status ${res?.status}`;
         continue;
