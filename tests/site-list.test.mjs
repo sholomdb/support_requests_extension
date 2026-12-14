@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { listRewrite, rewriteBody, isListCall, fromDateOf, parseListResponse, LIST_CALL } from '../extension/shared/site-list.js';
+import { listRewrite, rewriteBody, isListCall, fromDateOf, elemUIDOf, parseListResponse, LIST_CALL, SEARCH_BUTTON } from '../extension/shared/site-list.js';
 import { parseSiteRequests } from '../extension/shared/reconcile.js';
 
 const T = 'PowerTableWidget:e2268#-#p2253:e2268:';
@@ -78,6 +78,13 @@ describe('site-list', () => {
     assert.equal(isListCall({ requestBody: requestBody('2026-12-11'), status: 200 }), true);
     assert.equal(isListCall({ requestBody: requestBody('2026-12-11'), status: 500 }), false);
     assert.equal(isListCall({ requestBody: '{"data":{"elemUID":"e424"}}', status: 200 }), false);
+  });
+
+  test('elemUIDOf names a call for the failure log (JSON or multipart body)', () => {
+    assert.equal(elemUIDOf(requestBody('2026-12-11')), 'e2261');
+    assert.equal(elemUIDOf('FormData:\nelemUID=e238\nstate={}'), 'e238');
+    assert.equal(elemUIDOf(''), '');
+    assert.equal(SEARCH_BUTTON, `#${LIST_CALL.elemUID}`); // the list call is named after its button
   });
 
   test('the page copy of rewriteBody in list-recorder.js matches this one', async () => {

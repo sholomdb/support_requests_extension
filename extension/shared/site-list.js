@@ -1,10 +1,11 @@
 /**
  * "📥 בדיקת התאמה מול האתר": reads the request list straight from the site.
  *
- * The list is the site's "Aid_list" page: on load it sends one get/sfmapping call
- * (elemUID e2261) whose response is the PowerTable e2268, one array per column. The side panel
- * opens that page in the site tab with the recorder hook (content/list-recorder.js) armed,
- * lets the page send its own call - with its own login - and takes the response. The hook also
+ * The list is the site's "Aid_list" page: its search button (e2261) sends one get/sfmapping
+ * call (elemUID e2261) whose response is the PowerTable e2268, one array per column - the page
+ * sends nothing until the button is clicked. The side panel opens that page in the site tab
+ * with the recorder hook (content/list-recorder.js) armed, clicks search, lets the page send
+ * its own call - with its own login - and takes the response. The hook also
  * sets the call's "from date" filter (e2273) to the run's first day, so only the run's
  * requests come back. Ids below are from the recorded call (stable form-design GUIDs, like
  * api.js BIND); if the site's form changes, parseListResponse says so.
@@ -13,6 +14,9 @@
 export const AID_LIST_URL = 'https://ifcjil.formtitan.com/ftproject/ifcjaid/Aid_list';
 
 const TABLE = 'PowerTableWidget:e2268#-#p2253:e2268';
+
+/** The list page's search button (the element the list call is named after). */
+export const SEARCH_BUTTON = '#e2261';
 
 export const LIST_CALL = {
   elemUID: 'e2261',
@@ -62,6 +66,12 @@ export function rewriteBody(body, rewrite) {
 /** True for the recorded call that loads the list. */
 export function isListCall(entry) {
   return Boolean(entry) && /"elemUID"\s*:\s*"e2261"/.test(entry.requestBody || '') && entry.status === 200;
+}
+
+/** The elemUID a recorded site call was sent for ('' if none) - for the failure log. */
+export function elemUIDOf(requestBody) {
+  const m = /"elemUID"\s*:\s*"([^"]+)"/.exec(String(requestBody || '')) || /(?:^|\n)elemUID=([^\n]+)/.exec(String(requestBody || ''));
+  return m ? m[1] : '';
 }
 
 /** The "from date" a list call was sent with ('' if none). */

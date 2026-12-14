@@ -38,7 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { idForms, pickListCalls, buildCaptureFile } from '../shared/list-capture.js';
-import { AID_LIST_URL, listRewrite, isListCall, fromDateOf, parseListResponse } from '../shared/site-list.js';
+import { AID_LIST_URL, SEARCH_BUTTON, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
 let session = null;
@@ -1859,6 +1859,29 @@ async function reconcileWith(siteObjects, sourceLabel) {
   return reconResult;
 }
 
+/** Clicks an element of the site page (any frame) the way the fill clicks its buttons;
+ * true if it was found. */
+async function clickSiteButton(tabId, selector) {
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const target = el.matches('button, a, input[type="button"], input[type="submit"]')
+          ? el
+          : el.querySelector('button, a, [role="button"], input[type="button"]') || el;
+        target.click();
+        return true;
+      },
+      args: [selector],
+    });
+    return res.some((r) => r.result === true);
+  } catch (e) {
+    return false;
+  }
+}
+
 /** YYYY-MM-DD of a timestamp in local time (today when missing). */
 function localDateISO(ts) {
   const d = ts ? new Date(ts) : new Date();
@@ -1893,6 +1916,9 @@ async function reconcileFromSite() {
   btn.textContent = '⏳ קורא את הרשימה מהאתר…';
   log(`📥 קורא את רשימת הבקשות מהאתר (מתאריך ${fromDate})…`);
   let call = null;
+  let lastUrl = '';
+  let buttonFound = false;
+  const seenCalls = [];
   try {
     const rewrite = listRewrite(fromDate);
     await chrome.scripting.executeScript({
@@ -1914,11 +1940,27 @@ async function reconcileFromSite() {
       },
     ]);
     await chrome.tabs.update(tab.id, { url: AID_LIST_URL });
+    // The page sends nothing until its search button is clicked: wait for the button, click
+    // it, and click once more if no list has come back after a while.
     const until = Date.now() + SITE_LIST_TIMEOUT_MS;
+    let clicks = 0;
+    let lastClickAt = 0;
     while (!call && Date.now() < until) {
       await sleep(800);
       const batches = await inSitePages(() => (window.__ftListRec ? window.__ftListRec.drain() : []));
-      call = batches.flat().filter(Boolean).find(isListCall) || null;
+      const entries = batches.flat().filter(Boolean);
+      for (const e of entries) seenCalls.push(elemUIDOf(e.requestBody) || e.url.split('/').slice(-2).join('/'));
+      call = entries.find(isListCall) || null;
+      if (call) break;
+      const loaded = await chrome.tabs.get(tab.id).catch(() => null);
+      lastUrl = loaded?.url || lastUrl;
+      const ready = loaded?.status === 'complete' && /Aid_list/i.test(loaded.url || '');
+      const dueAgain = clicks === 1 && Date.now() - lastClickAt > 15000;
+      if (ready && (clicks === 0 || dueAgain) && (await clickSiteButton(tab.id, SEARCH_BUTTON))) {
+        clicks += 1;
+        lastClickAt = Date.now();
+        buttonFound = true;
+      }
     }
   } catch (err) {
     log(`⚠ קריאת הרשימה מהאתר נכשלה: ${err.message}`);
@@ -1935,7 +1977,10 @@ async function reconcileFromSite() {
   }
 
   if (!call) {
-    log('⚠ רשימת הבקשות לא נטענה מהאתר');
+    log(
+      `⚠ רשימת הבקשות לא נטענה מהאתר (דף: ${lastUrl || '?'}, כפתור החיפוש ${SEARCH_BUTTON}: ` +
+        `${buttonFound ? 'נלחץ' : 'לא נמצא'}, קריאות שנראו: ${[...new Set(seenCalls)].join(', ') || 'אין'})`
+    );
     await persistLog();
     alert('רשימת הבקשות לא נטענה מהאתר. ודא שאתה מחובר לאתר בלשונית הפתוחה ונסה שוב (או השתמש ב"📂 מול קובץ שהורד").');
     return;
