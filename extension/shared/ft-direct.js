@@ -34,6 +34,7 @@ export async function ftDirectSubmit(input, deps) {
     localStorage: window.localStorage,
     document: window.document,
     FormData: window.FormData,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
   const BASE = 'https://ifcjil.formtitan.com/webprojects';
   const HOME = 'https://ifcjil.formtitan.com/ftproject/ifcjaid/IFCJAIDHOME';
@@ -125,12 +126,31 @@ export async function ftDirectSubmit(input, deps) {
   const accountId = svParams && svParams[P.account];
   if (!accountId) return fail('auth', 'לא נמצאו פרטי המשתמש המחובר באתר – רענן את לשונית האתר');
 
+  // Pacing, so the site sees a person-like rhythm and never a burst: one call at a time (every
+  // call is awaited) with a random 0.6-1.5 s gap before each one after the first.
+  const gap = input.callGapMs || [600, 1500];
+  let calls = 0;
+  async function pace() {
+    if (calls++ === 0 || !env.sleep) return;
+    await env.sleep(gap[0] + Math.random() * (gap[1] - gap[0]));
+  }
+  // 429 (too many requests) / 403 / 503 can mean the site is throttling or blocking us: stop
+  // the whole run rather than keep knocking.
+  function checkBlocked(res) {
+    if ([403, 429, 503].includes(res.status)) {
+      out.blocked = true;
+      throw new Error(`האתר החזיר ${res.status} – ייתכן שהוא מגביל בקשות. הריצה נעצרה; המתן לפני שתמשיך`);
+    }
+  }
+
   async function get(list, extra = {}) {
+    await pace();
     const res = await env.fetch(`${BASE}/get/sfmapping`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ data: { list, ruleUID: null, guid: null, ...extra } }),
     });
+    checkBlocked(res);
     const text = await res.text();
     let json;
     try {
@@ -143,6 +163,7 @@ export async function ftDirectSubmit(input, deps) {
   }
 
   async function push(def, listKey, state) {
+    await pace();
     const fd = new env.FormData();
     fd.append('elemUID', def.elemUID);
     fd.append('ruleUID', 'undefined');
@@ -151,6 +172,7 @@ export async function ftDirectSubmit(input, deps) {
     fd.append('state', JSON.stringify(state));
     fd.append('list', JSON.stringify({ [listKey]: {} }));
     const res = await env.fetch(`${BASE}/push/sfmapping`, { method: 'POST', headers, body: fd });
+    checkBlocked(res);
     const text = await res.text();
     let json;
     try {
@@ -425,4 +447,11 @@ export function directSkipReason(request, { isDone, fillable }) {
   if (!fillable) return 'דורשת תיקון';
   if (request.outOfBudget) return 'חורגת מתקציב';
   return '';
+}
+
+/** Random wait between two requests of a background run, in ms (8-15 s). A single operator
+ * filling the forms takes about a minute per request; this keeps a run well below anything
+ * that looks like a bot burst while still doing ~5 requests a minute. */
+export function requestGapMs(rand = Math.random) {
+  return Math.round(8000 + rand() * 7000);
 }

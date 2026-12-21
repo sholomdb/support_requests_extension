@@ -38,7 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { canPickFileHandle, pickExcelFileHandle, saveFileHandle, loadFileHandle, ensureReadPermission } from '../shared/file-handle.js';
-import { toDirectInput, todayISO, stepOfStage, directSkipReason } from '../shared/ft-direct.js';
+import { toDirectInput, todayISO, stepOfStage, directSkipReason, requestGapMs } from '../shared/ft-direct.js';
 import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
@@ -198,6 +198,7 @@ async function init() {
   unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
   $('directFromCurrentBtn').addEventListener('click', () => runDirectFromCurrent());
+  $('directOneBtn').addEventListener('click', () => runDirectFromCurrent({ single: true }));
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
   $('saveMappingBtn').addEventListener('click', saveMappingAndContinue);
@@ -1586,8 +1587,10 @@ function setAutomationRunning(on, batch = false) {
   document.querySelectorAll('.step-tab').forEach((tab) => {
     tab.disabled = on;
   });
-  const directBtn = $('directFromCurrentBtn');
-  if (directBtn) directBtn.disabled = on;
+  ['directFromCurrentBtn', 'directOneBtn'].forEach((id) => {
+    const b = $(id);
+    if (b) b.disabled = on;
+  });
   const batchBtn = $('fillFromCurrentBtn');
   if (batchBtn) {
     if (batch) {
@@ -1680,13 +1683,23 @@ async function setDirectState(requestId, direct) {
  * row-list filter. A request is marked 'sending' BEFORE anything is written, so if the run is
  * cut off mid-request it is never resent automatically. Click again to stop after the
  * request in flight. */
-async function runDirectFromCurrent() {
-  const btn = $('directFromCurrentBtn');
+/** Background entry from the current row onward, or (single) of the current row only.
+ * The single mode ignores the row filter, so any one row can be tried on its own. */
+async function runDirectFromCurrent({ single = false } = {}) {
+  const btn = $(single ? 'directOneBtn' : 'directFromCurrentBtn');
+  const idleLabel = single ? '⚡ ברקע – רק הנוכחית' : '⚡ הזנה ברקע מהנוכחית';
   if (automationRunning) {
     stopRequested = true;
     btn.textContent = '⏳ עוצר…';
     btn.disabled = true;
     log('בקשת עצירה…');
+    return;
+  }
+  const runId = `${Date.now()}-${Math.random()}`;
+  const claim = await chrome.runtime.sendMessage({ type: 'DIRECT_RUN_START', runId }).catch(() => null);
+  if (!claim?.ok) {
+    log('הזנה ברקע כבר רצה (בחלון אחר) – לא מתחיל ריצה נוספת במקביל');
+    await persistLog();
     return;
   }
   stopRequested = false;
@@ -1696,12 +1709,16 @@ async function runDirectFromCurrent() {
   const dateISO = todayISO();
   let sent = 0;
   let failed = 0;
+  let calledSite = false;
   try {
-    log('— הזנה ברקע: מתחיל —');
-    for (let i = session.currentIndex; i < session.requests.length; i++) {
+    log(single
+      ? `— הזנה ברקע: בקשה ${session.currentIndex + 1} בלבד —`
+      : '— הזנה ברקע: מתחיל (בקשה אחת בכל פעם, עם המתנה ביניהן) —');
+    const end = single ? session.currentIndex + 1 : session.requests.length;
+    for (let i = session.currentIndex; i < end; i++) {
       if (stopRequested) break;
       const req = session.requests[i];
-      if (!matchesFilter(req)) continue;
+      if (!single && !matchesFilter(req)) continue;
       const f = req.fields || {};
       const who = `בקשה ${i + 1} (${f.firstName || ''} ${f.lastName || ''}, ${f.idNumber || ''})`;
       const skip = directSkipReason(req, { isDone: isRequestDone(req), fillable: isFillable(req) });
@@ -1709,13 +1726,21 @@ async function runDirectFromCurrent() {
         log(`${who}: מדלג – ${skip}`);
         continue;
       }
+      // Pause between requests (never before the first), in short slices so ■ עצור still
+      // answers quickly.
+      if (calledSite) {
+        const until = Date.now() + requestGapMs();
+        while (Date.now() < until && !stopRequested) await sleep(500);
+        if (stopRequested) break;
+      }
+      calledSite = true;
       session.currentIndex = i;
       await setDirectState(req.requestId, { status: 'sending' });
       showCurrentRow();
 
       let res;
       try {
-        res = await chrome.runtime.sendMessage({ type: 'DIRECT_SUBMIT', input: toDirectInput(req, { dateISO }) });
+        res = await chrome.runtime.sendMessage({ type: 'DIRECT_SUBMIT', runId, input: toDirectInput(req, { dateISO }) });
       } catch (e) {
         res = { ok: false, stage: 'auth', submitted: false, error: e.message };
       }
@@ -1733,7 +1758,11 @@ async function runDirectFromCurrent() {
         await setDirectState(req.requestId, { status: unknown ? 'unknown' : 'failed', error: res.error });
         await setStepStatus(session, req.requestId, stepOfStage(res.stage), STEP_STATUS.FAILED);
         log(`${who}: ✗ ${res.error}${unknown ? ' – ייתכן שהבקשה כן נשמרה, בדוק ברשימת הבקשות' : ''}`);
-        // The site isn't logged in: every following request would fail the same way.
+        // The site isn't logged in, or it may be throttling us: stop rather than keep going.
+        if (res.blocked) {
+          log('⛔ האתר החזיר תשובה שנראית כמו הגבלת בקשות – הריצה נעצרה. המתן כמה דקות לפני שתמשיך');
+          break;
+        }
         if (res.stage === 'auth') break;
       }
       renderRowList();
@@ -1743,11 +1772,11 @@ async function runDirectFromCurrent() {
   } catch (err) {
     log(`שגיאה: ${err.message}`);
   } finally {
-    await chrome.runtime.sendMessage({ type: 'DIRECT_DONE' }).catch(() => {});
+    await chrome.runtime.sendMessage({ type: 'DIRECT_DONE', runId }).catch(() => {});
     stopRequested = false;
     setAutomationRunning(false);
     btn.disabled = false;
-    btn.textContent = '⚡ הזנה ברקע מהנוכחית';
+    btn.textContent = idleLabel;
     await persistLog();
     showCurrentRow();
     renderRowList();
