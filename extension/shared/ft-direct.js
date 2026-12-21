@@ -276,11 +276,23 @@ export async function ftDirectSubmit(input, deps) {
     if (!source) {
       return fail('source', `מקור התקציב "${f.budgetSourceSearch || ''}" לא נמצא. באתר: ${sources.map((s) => norm(s.text)).join(' / ')}`);
     }
-    const info = await get(
+    let info = await get(
       { [LIST_KEYS.sourceInfo]: { 'view:p298#-#p298:e424:ft_value': source.id, [`param#-#${P.householdSize}`]: householdSize } },
       { elemUID: ELEM.sourceInfo },
     );
+    // The site answers nothing at all for a household of 1 (its cap table has no such row),
+    // which would leave the request type/plan empty and the final save rejected. Ask again
+    // without the household size: same source details, no per-household cap.
+    if (!Object.keys(info).length) {
+      info = await get({ [LIST_KEYS.sourceInfo]: { 'view:p298#-#p298:e424:ft_value': source.id } }, { elemUID: ELEM.sourceInfo });
+      note('פרטי המקור נקראו בלי גודל משק בית');
+    }
     const pp = (g) => info[`pageParam#-#p298:${g}`];
+    // Without the request type and plan the site rejects the final save (with an empty
+    // message) - stop here, before anything is written.
+    if (!pp('c67e4da7-9442-48aa-8591-e635458675ae') || !pp('24397142-fd45-415f-9b80-15fbf75e2d4a')) {
+      return fail('source', `האתר לא החזיר את פרטי מקור התקציב "${norm(source.text)}" – לא נשלח דבר`);
+    }
     Object.assign(out.ids, { sourceId: source.id, sourceText: source.text, balance: source.balance });
 
     // --- 4. supplier (read) --------------------------------------------------------------
