@@ -198,6 +198,7 @@ async function init() {
   unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
   $('directFromCurrentBtn').addEventListener('click', () => runDirectFromCurrent());
+  $('directOneBtn').addEventListener('click', () => runDirectFromCurrent({ single: true }));
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
   $('saveMappingBtn').addEventListener('click', saveMappingAndContinue);
@@ -1586,8 +1587,10 @@ function setAutomationRunning(on, batch = false) {
   document.querySelectorAll('.step-tab').forEach((tab) => {
     tab.disabled = on;
   });
-  const directBtn = $('directFromCurrentBtn');
-  if (directBtn) directBtn.disabled = on;
+  ['directFromCurrentBtn', 'directOneBtn'].forEach((id) => {
+    const b = $(id);
+    if (b) b.disabled = on;
+  });
   const batchBtn = $('fillFromCurrentBtn');
   if (batchBtn) {
     if (batch) {
@@ -1680,8 +1683,11 @@ async function setDirectState(requestId, direct) {
  * row-list filter. A request is marked 'sending' BEFORE anything is written, so if the run is
  * cut off mid-request it is never resent automatically. Click again to stop after the
  * request in flight. */
-async function runDirectFromCurrent() {
-  const btn = $('directFromCurrentBtn');
+/** Background entry from the current row onward, or (single) of the current row only.
+ * The single mode ignores the row filter, so any one row can be tried on its own. */
+async function runDirectFromCurrent({ single = false } = {}) {
+  const btn = $(single ? 'directOneBtn' : 'directFromCurrentBtn');
+  const idleLabel = single ? '⚡ ברקע – רק הנוכחית' : '⚡ הזנה ברקע מהנוכחית';
   if (automationRunning) {
     stopRequested = true;
     btn.textContent = '⏳ עוצר…';
@@ -1705,11 +1711,14 @@ async function runDirectFromCurrent() {
   let failed = 0;
   let calledSite = false;
   try {
-    log('— הזנה ברקע: מתחיל (בקשה אחת בכל פעם, עם המתנה ביניהן) —');
-    for (let i = session.currentIndex; i < session.requests.length; i++) {
+    log(single
+      ? `— הזנה ברקע: בקשה ${session.currentIndex + 1} בלבד —`
+      : '— הזנה ברקע: מתחיל (בקשה אחת בכל פעם, עם המתנה ביניהן) —');
+    const end = single ? session.currentIndex + 1 : session.requests.length;
+    for (let i = session.currentIndex; i < end; i++) {
       if (stopRequested) break;
       const req = session.requests[i];
-      if (!matchesFilter(req)) continue;
+      if (!single && !matchesFilter(req)) continue;
       const f = req.fields || {};
       const who = `בקשה ${i + 1} (${f.firstName || ''} ${f.lastName || ''}, ${f.idNumber || ''})`;
       const skip = directSkipReason(req, { isDone: isRequestDone(req), fillable: isFillable(req) });
@@ -1767,7 +1776,7 @@ async function runDirectFromCurrent() {
     stopRequested = false;
     setAutomationRunning(false);
     btn.disabled = false;
-    btn.textContent = '⚡ הזנה ברקע מהנוכחית';
+    btn.textContent = idleLabel;
     await persistLog();
     showCurrentRow();
     renderRowList();
