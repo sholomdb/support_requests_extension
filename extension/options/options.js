@@ -260,11 +260,13 @@ async function renderBudgetBalances() {
         await saveBudgetSourceRemaining(all);
       });
     });
-    const rm = miniBtn('✕', async () => {
-      const all = await getBudgetSourceRemaining();
-      delete all[name];
-      await saveBudgetSourceRemaining(all);
-      await renderBudgetBalances();
+    const rm = miniBtn('✕', () => {
+      row.hidden = true;
+      markDirty(`bal:${name}`, async () => {
+        const all = await getBudgetSourceRemaining();
+        delete all[name];
+        await saveBudgetSourceRemaining(all);
+      });
     });
     row.append(label, input, rm);
     container.appendChild(row);
@@ -325,37 +327,51 @@ async function renderCategories() {
     const values = await getSuggestions(type);
     const builtIn = new Set((HARDCODED_SUGGESTIONS[type] || []).map((v) => v.toLowerCase()));
 
-    const chips = values
-      .map((v) => {
-        const removeBtn = builtIn.has(v.toLowerCase())
-          ? ''
-          : `<button data-type="${escapeHtml(type)}" data-value="${escapeHtml(v)}" title="הסר">✕</button>`;
-        return `<span class="category-chip">${escapeHtml(v)}${removeBtn}</span>`;
-      })
-      .join('');
-
     block.innerHTML = `
       <h3>${escapeHtml(MAP_TYPE_LABELS[type] || type)}</h3>
-      <div class="category-chips">${chips || '<span class="hint">אין קטגוריות עדיין</span>'}</div>
+      <div class="category-chips"></div>
       <div class="category-add">
         <input type="text" class="category-input" placeholder="הוסף קטגוריה חדשה" />
         <button class="btn btn-sm category-add-btn">+ הוסף</button>
       </div>
     `;
+    const chipsEl = block.querySelector('.category-chips');
 
-    block.querySelectorAll('.category-chip button').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        await removeCategory(btn.dataset.type, btn.dataset.value);
-        await renderCategories();
-      });
-    });
+    // Adds and removals are kept here and written by the bottom save button. An add and a
+    // removal of the same value share one key, so the later click wins.
+    const renderChips = () => {
+      chipsEl.innerHTML = '';
+      for (const v of values) {
+        const chip = document.createElement('span');
+        chip.className = 'category-chip';
+        chip.textContent = v;
+        if (!builtIn.has(v.toLowerCase())) {
+          const x = document.createElement('button');
+          x.type = 'button';
+          x.title = 'הסר';
+          x.textContent = '✕';
+          x.addEventListener('click', () => {
+            values.splice(values.indexOf(v), 1);
+            markDirty(`cat:${type}:${v.toLowerCase()}`, () => removeCategory(type, v));
+            renderChips();
+          });
+          chip.appendChild(x);
+        }
+        chipsEl.appendChild(chip);
+      }
+      if (!values.length) chipsEl.innerHTML = '<span class="hint">אין קטגוריות עדיין</span>';
+    };
+    renderChips();
 
     const input = block.querySelector('.category-input');
-    block.querySelector('.category-add-btn').addEventListener('click', async () => {
+    block.querySelector('.category-add-btn').addEventListener('click', () => {
       const value = input.value.trim();
       if (!value) return;
-      await addCategory(type, value);
-      await renderCategories();
+      input.value = '';
+      if (values.some((x) => x.toLowerCase() === value.toLowerCase())) return;
+      values.push(value);
+      markDirty(`cat:${type}:${value.toLowerCase()}`, () => addCategory(type, value));
+      renderChips();
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') block.querySelector('.category-add-btn').click();
@@ -400,9 +416,11 @@ async function renderMappings() {
         saveMapping(row.type, row.excelValue || row.key, value, row.context || {}),
       );
     });
-    tr.querySelector('.delete-map').addEventListener('click', async () => {
-      await deleteMapping(row.type, row.excelValue || row.key, row.context || {});
-      await renderMappings();
+    tr.querySelector('.delete-map').addEventListener('click', () => {
+      tr.remove();
+      markDirty(`map:${row.type}:${row.key}`, () =>
+        deleteMapping(row.type, row.excelValue || row.key, row.context || {}),
+      );
     });
     tr.querySelector('.capture-map')?.addEventListener('click', () => captureItemSelector(row));
     tbody.appendChild(tr);
@@ -483,7 +501,9 @@ async function saveAll() {
     if (!pendingSaves.size) status.textContent = '';
   }, 2000);
   if (saves.length) {
+    await renderCategories();
     await renderBudgetSourceLists();
+    await renderBudgetBalances();
     await renderMappings();
   }
 }
