@@ -533,6 +533,7 @@ export async function ftReadBalances(input, deps) {
 
   const gap = input.callGapMs || [600, 1500];
   const remaining = {};
+  const byBudget = {}; // budget label -> its open source names (to spot new sources)
   let calls = 0;
   try {
     for (const label of input.budgetLabels || []) {
@@ -565,6 +566,7 @@ export async function ftReadBalances(input, deps) {
       const d = json.data || {};
       const names = asList(d[SK + 'text']);
       const balances = asList(d[BALANCE]);
+      byBudget[label] = names.map(norm).filter(Boolean);
       names.forEach((n, i) => {
         const b = Number(balances[i]);
         if (norm(n) && Number.isFinite(b)) remaining[norm(n)] = b;
@@ -573,5 +575,5 @@ export async function ftReadBalances(input, deps) {
   } catch (e) {
     return { ok: false, remaining, error: e.message || String(e) };
   }
-  return { ok: Object.keys(remaining).length > 0, remaining, error: Object.keys(remaining).length ? undefined : 'לא נמצאו מקורות' };
+  return { ok: Object.keys(remaining).length > 0, remaining, byBudget, error: Object.keys(remaining).length ? undefined : 'לא נמצאו מקורות' };
 }

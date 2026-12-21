@@ -8,7 +8,7 @@ import { loadSettings, findCityLoginId, BUDGET_LABELS } from '../shared/config.j
 import { getCityCredentials, isRequestDone } from '../shared/storage.js';
 import { formatCurrency, normalizeIdNumber, normalizeText, sleep } from '../shared/utils.js';
 import { collectMappingQueue, buildRow, planRequests, fileIdOf, fillEmptyCity, STEP_STATUS, ROW_STATUS } from '../shared/pipeline.js';
-import { saveMapping, MAP_TYPES, MAP_TYPE_LABELS, migrateBudgetSourceToLabelKeys } from '../shared/mappings.js';
+import { saveMapping, MAP_TYPES, MAP_TYPE_LABELS, migrateBudgetSourceToLabelKeys, getBudgetSourceList } from '../shared/mappings.js';
 import { loadCatalogOverrides, refreshCatalogsFromSite, describeRefreshResult } from '../shared/catalog-sync.js';
 import { parseSiteRequests, reconcile, correctionRows, correctionsSheetRows, reportSheetRows, RECON_STATUS, RECON_STATUS_LABELS } from '../shared/reconcile.js';
 import { canPickFileHandle, pickExcelFileHandles, saveFileHandleFor, loadFileHandleFor, ensureReadPermission } from '../shared/file-handle.js';
@@ -30,6 +30,9 @@ import {
   foreignCityRows,
   pushLog,
   planKeepingUnsure,
+  newSources,
+  getIgnoredSources,
+  addIgnoredSources,
 } from '../shared/workspace.js';
 
 const $ = (id) => document.getElementById(id);
@@ -372,6 +375,7 @@ async function readBalances(city, { replan: doReplan = true } = {}) {
       runtime(city).freshLogin = false;
     }
     log(city, `✓ נקראו ${Object.keys(res.remaining).length} יתרות מקורות`);
+    await reviewNewSources(city, res.byBudget);
     if (doReplan) await replan(city);
   } else if (res?.auth || /לא מחובר/.test(res?.error || '')) {
     noteAuthFailure(city, res.error);
@@ -902,6 +906,95 @@ async function saveMappingAnswer() {
 function skipMappingAnswer() {
   if (mapCurrent) log(mapCurrent.city, `מיפוי דולג: ${mapCurrent.excelValue}`);
   nextMapping();
+}
+
+// --- new budget sources --------------------------------------------------------------------
+/**
+ * After a balance read: any source the site has open for the city that is in none of its
+ * priority lists (e.g. the new year's sources) is shown in a window, placed in its budget's
+ * list where the operator wants it - or set aside so it isn't asked about again.
+ */
+async function reviewNewSources(city, byBudget) {
+  if (!byBudget) return;
+  const configured = {};
+  for (const label of Object.keys(byBudget)) configured[label] = await getBudgetSourceList(label, city);
+  const fresh = newSources(byBudget, configured, await getIgnoredSources(city));
+  if (!Object.keys(fresh).length) return;
+  const count = Object.values(fresh).flat().length;
+  log(city, `🆕 ${count} מקורות תקציב חדשים באתר: ${Object.values(fresh).flat().join(', ')}`);
+  // One window at a time, also with the mapping questions.
+  const job = mappingChain.then(() => askSourceOrder(city, fresh, configured));
+  mappingChain = job.catch(() => {});
+  await job;
+}
+
+function askSourceOrder(city, fresh, configured) {
+  return new Promise((resolve) => {
+    const ws = wsMap.get(city);
+    const remaining = ws?.balances?.remaining || {};
+    // Per budget: the current list followed by the new sources, each new one with "skip".
+    const drafts = Object.entries(fresh).map(([label, names]) => ({
+      label,
+      items: [...(configured[label] || []).map((n) => ({ name: n, isNew: false })), ...names.map((n) => ({ name: n, isNew: true, skip: false }))],
+    }));
+    $('srcSub').textContent = `${city}: האתר פתח מקורות שעדיין לא בשום רשימת עדיפויות. קבע לכל אחד את המקום שלו (הראשון מנוצל קודם), או סמן "לא להשתמש".`;
+    const body = $('srcBody');
+    const render = () => {
+      body.replaceChildren(
+        ...drafts.map((d) => {
+          const ul = h('ul', { class: 'src-list' });
+          d.items.forEach((it, i) => {
+            const move = (dir) => {
+              const j = i + dir;
+              if (j < 0 || j >= d.items.length) return;
+              [d.items[i], d.items[j]] = [d.items[j], d.items[i]];
+              render();
+            };
+            const bal = remaining[normalizeText(it.name)];
+            const rank = d.items.filter((x) => !x.skip).indexOf(it) + 1;
+            ul.append(
+              h(
+                'li',
+                { class: `${it.isNew ? 'new' : ''}${it.skip ? ' skipped' : ''}` },
+                h('span', { class: 'rank' }, it.skip ? '–' : String(rank)),
+                h('span', { class: 'name' }, it.name, ' ', it.isNew ? h('span', { class: 'tag' }, 'חדש') : null, Number.isFinite(bal) ? h('span', { class: 'muted small' }, ` · ${ils(bal)}`) : null),
+                h('button', { class: 'btn btn-sm', type: 'button', disabled: i === 0, title: 'למעלה', onclick: () => move(-1) }, '↑'),
+                h('button', { class: 'btn btn-sm', type: 'button', disabled: i === d.items.length - 1, title: 'למטה', onclick: () => move(1) }, '↓'),
+                it.isNew
+                  ? h('label', {}, h('input', { type: 'checkbox', checked: it.skip, onchange: (e) => ((it.skip = e.target.checked), render()) }), 'לא להשתמש')
+                  : h('span'),
+              ),
+            );
+          });
+          return h('div', { class: 'src-budget' }, h('h3', {}, d.label), ul);
+        }),
+      );
+    };
+    render();
+    $('srcModal').classList.remove('hidden');
+    const close = () => {
+      $('srcModal').classList.add('hidden');
+      $('srcSave').onclick = null;
+      $('srcLater').onclick = null;
+      resolve();
+    };
+    $('srcSave').onclick = async () => {
+      for (const d of drafts) {
+        const list = d.items.filter((it) => !it.skip).map((it) => it.name);
+        if (list.length) {
+          await saveMapping(MAP_TYPES.budgetSource, `${d.label}::${city}`, list[0], { budgetLabel: d.label, city }, { siteValues: list });
+        }
+        await addIgnoredSources(city, d.label, d.items.filter((it) => it.skip).map((it) => it.name));
+        log(city, `נשמר סדר מקורות ל${d.label}: ${list.join(' › ') || '(ריק)'}`);
+      }
+      close();
+    };
+    // Not now: asked again on the next balance read.
+    $('srcLater').onclick = () => {
+      log(city, 'מקורות חדשים – נדחה, אשאל שוב בקריאת היתרות הבאה');
+      close();
+    };
+  });
 }
 
 // --- classic panel -------------------------------------------------------------------------
