@@ -365,6 +365,12 @@ async function readBalances(city, { replan: doReplan = true } = {}) {
     .catch((e) => ({ ok: false, error: e.message }));
   if (res?.ok) {
     ws.balances = { at: new Date().toISOString(), remaining: res.remaining };
+    // The balances at login stay as they were until the next login, so the start of the work
+    // can always be compared with now.
+    if (runtime(city).freshLogin || !ws.startBalances) {
+      ws.startBalances = { at: ws.balances.at, remaining: { ...res.remaining } };
+      runtime(city).freshLogin = false;
+    }
     log(city, `✓ נקראו ${Object.keys(res.remaining).length} יתרות מקורות`);
     if (doReplan) await replan(city);
   } else if (res?.auth || /לא מחובר/.test(res?.error || '')) {
@@ -438,6 +444,7 @@ async function verifyCode(city, code) {
   if (res?.ok) {
     r.sms = false;
     r.authError = '';
+    r.freshLogin = true;
     authMap = await getAllCityAuth();
     log(city, `✓ מחובר (${operatorName(authMap[city]) || cred.loginId})`);
     renderCity(city);
@@ -986,7 +993,15 @@ function balancesBox(ws) {
   const lines = balanceLines(ws);
   const box = h('div', { class: 'balances' });
   const at = ws.balances?.at;
-  box.append(h('div', { class: 'balances-head' }, h('span', {}, 'יתרות מקורות'), h('span', { class: 'muted' }, at ? `נקרא ${timeOf(at)}` : 'טרם נקרא')));
+  const startAt = ws.startBalances?.at;
+  box.append(
+    h(
+      'div',
+      { class: 'balances-head' },
+      h('span', {}, 'יתרות מקורות'),
+      h('span', { class: 'muted' }, at ? `בהתחברות ${timeOf(startAt)} · עכשיו ${timeOf(at)}` : 'טרם נקרא'),
+    ),
+  );
   if (!lines.length) {
     box.append(h('div', { class: 'bal-empty' }, ws.balances ? 'לא נמצאו מקורות פתוחים' : 'היתרות ייקראו מיד אחרי ההתחברות'));
     return box;
@@ -997,6 +1012,7 @@ function balancesBox(ws) {
         'div',
         { class: `bal-line${l.short ? ' short' : ''}`, title: l.source },
         h('span', { class: 'name' }, l.source),
+        h('span', { class: 'num muted', title: 'בהתחברות' }, l.start == null || l.start === l.balance ? '' : `${ils(l.start)} ←`),
         h('span', { class: 'num' }, l.balance == null ? '—' : ils(l.balance)),
         h('span', { class: 'num need muted' }, l.needed ? `נדרש ${ils(l.needed)}` : ''),
       ),
@@ -1181,7 +1197,10 @@ function renderRequests() {
 function renderBalances() {
   const ws = wsMap.get(drawerCity);
   if (!ws) return;
-  $('balancesAt').textContent = ws.balances?.at ? `נקרא מהאתר ב-${new Date(ws.balances.at).toLocaleString('he-IL')}` : 'היתרות טרם נקראו';
+  const fmt = (t) => new Date(t).toLocaleString('he-IL');
+  $('balancesAt').textContent = ws.balances?.at
+    ? `בהתחברות: ${ws.startBalances?.at ? fmt(ws.startBalances.at) : '—'} · עכשיו: ${fmt(ws.balances.at)}`
+    : 'היתרות טרם נקראו';
   $('readBalancesBtn').disabled = !isConnected(drawerCity) || runtime(drawerCity).running;
   const lines = balanceLines(ws);
   $('balBody').replaceChildren(
@@ -1190,7 +1209,9 @@ function renderBalances() {
         'tr',
         { class: l.short ? 'short' : '' },
         h('td', {}, l.source),
+        h('td', { class: 'num' }, l.start == null ? '—' : ils(l.start)),
         h('td', { class: 'num' }, l.balance == null ? '—' : ils(l.balance)),
+        h('td', { class: 'num' }, l.start == null || l.balance == null ? '—' : ils(l.start - l.balance)),
         h('td', { class: 'num' }, l.needed ? ils(l.needed) : '—'),
         h('td', { class: 'num' }, l.balance == null ? '—' : ils(l.balance - l.needed)),
       ),

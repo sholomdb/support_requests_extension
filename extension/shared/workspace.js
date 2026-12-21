@@ -7,7 +7,8 @@
  *   - parsed:   parseExcelBuffer() output of the file (raw rows) - rebuilt into `rows` on every load
  *   - rows:     pipeline buildRow() output of all files, in file order
  *   - requests: pipeline planRequests() output (progress lives here)
- *   - balances: { at, remaining: { [source name]: balance } } read for this city's account
+ *   - balances: { at, remaining: { [source name]: balance } } read for this city's account (latest)
+ *   - startBalances: the same, as read right after the city's last login - kept until the next login
  * The pure helpers below are unit-tested; the storage ones need chrome.storage.
  */
 import { normalizeText, normalizeCity } from './utils.js';
@@ -128,6 +129,7 @@ export function summarize(ws) {
  */
 export function balanceLines(ws) {
   const remaining = ws?.balances?.remaining || {};
+  const start = ws?.startBalances?.remaining || {};
   const needed = {};
   for (const r of ws?.requests || []) {
     const st = requestState(r);
@@ -137,13 +139,20 @@ export function balanceLines(ws) {
     needed[src] = (needed[src] || 0) + (Number(r.fields?.amount) || 0);
   }
   const names = new Map();
-  for (const n of Object.keys(remaining)) names.set(normalizeText(n), n);
+  for (const n of [...Object.keys(start), ...Object.keys(remaining)]) names.set(normalizeText(n), n);
   for (const n of Object.keys(needed)) if (!names.has(n)) names.set(n, n);
   return [...names.entries()]
     .map(([key, source]) => {
       const balance = remaining[source] ?? remaining[key];
+      const atLogin = start[source] ?? start[key];
       const need = needed[key] || 0;
-      return { source, balance: Number.isFinite(balance) ? balance : null, needed: need, short: Number.isFinite(balance) ? need > balance : need > 0 };
+      return {
+        source,
+        start: Number.isFinite(atLogin) ? atLogin : null,
+        balance: Number.isFinite(balance) ? balance : null,
+        needed: need,
+        short: Number.isFinite(balance) ? need > balance : need > 0,
+      };
     })
     .sort((a, b) => b.needed - a.needed || a.source.localeCompare(b.source, 'he'));
 }

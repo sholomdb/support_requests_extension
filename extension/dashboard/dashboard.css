@@ -130,7 +130,7 @@ select:focus, input:focus { outline: 2px solid var(--accent-soft); border-color:
 
 .balances { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .balances-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; background: var(--surface-2); font-size: 12.5px; font-weight: 600; }
-.bal-line { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12.5px; align-items: center; }
+.bal-line { display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12.5px; align-items: center; }
 .bal-line .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bal-line .num { font-variant-numeric: tabular-nums; text-align: left; direction: ltr; }
 .bal-line.short { background: var(--bad-soft); }
