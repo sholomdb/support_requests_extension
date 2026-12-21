@@ -265,10 +265,23 @@ function createCityRow(name, loginId, password) {
   row.innerHTML = `
     <input type="text" class="city-name" aria-label="שם עיר" placeholder="שם עיר" value="${escapeHtml(name)}" />
     <input type="text" class="city-login" aria-label="ת.ז. התחברות" placeholder="ת.ז." inputmode="numeric" value="${escapeHtml(loginId)}" />
-    <input type="password" class="city-password" aria-label="סיסמה" placeholder="סיסמה" value="${escapeHtml(password)}" autocomplete="off" />
+    <span class="pw-wrap">
+      <input type="password" class="city-password" aria-label="סיסמה" placeholder="סיסמה" value="${escapeHtml(password)}" autocomplete="off" />
+      <button class="pw-toggle" type="button" title="הצג סיסמה" aria-label="הצג סיסמה" aria-pressed="false">👁</button>
+    </span>
     <button class="btn remove-city" type="button" title="הסר עיר">✕</button>
   `;
   row.querySelector('.remove-city').addEventListener('click', () => row.remove());
+  const pw = row.querySelector('.city-password');
+  const eye = row.querySelector('.pw-toggle');
+  eye.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.textContent = show ? '🙈' : '👁';
+    eye.title = show ? 'הסתר סיסמה' : 'הצג סיסמה';
+    eye.setAttribute('aria-label', eye.title);
+    eye.setAttribute('aria-pressed', String(show));
+  });
   return row;
 }
 

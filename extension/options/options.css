@@ -132,3 +132,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
   padding: 12px 28px; background: rgba(255, 255, 255, .92); backdrop-filter: blur(10px); border-top: 1px solid var(--line);
 }
 #saveStatus { color: var(--go); font-weight: 600; font-size: 13px; margin-inline-end: auto; }
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { padding-inline-start: 36px; }
+.pw-toggle { position: absolute; inset-inline-start: 4px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; cursor: pointer; font-size: 15px; padding: 4px 6px; border-radius: 6px; line-height: 1; }
+.pw-toggle:hover { background: #eceff6; }
