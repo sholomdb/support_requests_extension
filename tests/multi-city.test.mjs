@@ -152,3 +152,18 @@ describe('balances at login vs now', () => {
     assert.equal(l.balance, 3000);
   });
 });
+
+describe('new budget sources', () => {
+  test('lists only sources in no list and not set aside', () => {
+    const out = W.newSources(
+      { 'אזרחים ותיקים': ['מקור 2026', 'מקור 2027', ' מקור  2027 '], 'של"מ': ['שלמ א'] },
+      { 'אזרחים ותיקים': ['מקור 2026'], 'של"מ': ['שלמ א'] },
+      { 'אזרחים ותיקים': [] },
+    );
+    assert.deepEqual(out, { 'אזרחים ותיקים': ['מקור 2027'] });
+  });
+  test('set-aside sources are not asked again', async () => {
+    await W.addIgnoredSources('בית אל', 'x', ['ישן']);
+    assert.deepEqual(W.newSources({ x: ['ישן'] }, {}, await W.getIgnoredSources('בית אל')), {});
+  });
+});

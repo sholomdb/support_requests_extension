@@ -159,6 +159,19 @@
     </div>
   </div>
 
+  <!-- new budget sources -->
+  <div class="modal-backdrop hidden" id="srcModal">
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="srcTitle">
+      <h2 id="srcTitle">מקורות תקציב חדשים</h2>
+      <p class="muted small" id="srcSub"></p>
+      <div id="srcBody" class="src-body"></div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="srcSave" type="button">שמור סדר עדיפויות</button>
+        <button class="btn btn-ghost" id="srcLater" type="button">לא עכשיו</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <script src="../lib/xlsx.full.min.js"></script>

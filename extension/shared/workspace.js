@@ -189,3 +189,36 @@ export function planKeepingUnsure(planRequests, builtRows, prevRequests = [], sn
   });
   return planRequests(builtRows, prev, snapshot).map((r) => (unsure.has(r.requestId) ? { ...r, steps: unsure.get(r.requestId) } : r));
 }
+
+/**
+ * Sources the site has open for the city that are in no priority list yet (and weren't set
+ * aside by the operator): { [budget label]: [source names] }, only budgets that have some.
+ * `byBudget` is ftReadBalances' answer; `configured` / `ignored` are { [budget label]: [names] }.
+ */
+export function newSources(byBudget = {}, configured = {}, ignored = {}) {
+  const out = {};
+  for (const [label, names] of Object.entries(byBudget || {})) {
+    const known = new Set([...(configured[label] || []), ...(ignored[label] || [])].map(normalizeText));
+    const fresh = [...new Set((names || []).map(normalizeText))].filter((n) => n && !known.has(n));
+    if (fresh.length) out[label] = fresh;
+  }
+  return out;
+}
+
+const IGNORED_KEY = 'ignoredBudgetSources';
+
+/** Sources the operator chose not to use, per city: { [budget label]: [names] }. */
+export async function getIgnoredSources(city) {
+  const got = await chrome.storage.local.get(IGNORED_KEY);
+  return got[IGNORED_KEY]?.[city] || {};
+}
+
+export async function addIgnoredSources(city, label, names) {
+  if (!names.length) return;
+  const got = await chrome.storage.local.get(IGNORED_KEY);
+  const all = got[IGNORED_KEY] || {};
+  const forCity = all[city] || {};
+  forCity[label] = [...new Set([...(forCity[label] || []), ...names])];
+  all[city] = forCity;
+  await chrome.storage.local.set({ [IGNORED_KEY]: all });
+}
