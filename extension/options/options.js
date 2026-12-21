@@ -36,6 +36,21 @@ export function escapeHtml(value) {
 
 let settings = null;
 
+/** Edits waiting for the bottom "שמור הגדרות" button, keyed so a later edit of the same
+ * item replaces the earlier one. Each value is an async function that writes it. */
+const pendingSaves = new Map();
+
+function markDirty(key, saver) {
+  pendingSaves.set(key, saver);
+  const status = document.getElementById('saveStatus');
+  status.textContent = 'יש שינויים שלא נשמרו';
+  status.classList.add('dirty');
+}
+
+function markGeneralDirty() {
+  markDirty('general', async () => {});
+}
+
 async function init() {
   settings = await loadSettings();
   await loadCatalogOverrides(); // site-fetched catalogs feed the item category list
@@ -53,6 +68,13 @@ async function init() {
   document.getElementById('pageWaitMs').value = settings.pageWaitMs || 20000;
 
   document.getElementById('saveBtn').addEventListener('click', saveAll);
+  // City rows and general fields are saved by saveAll itself; just flag them as changed.
+  document.querySelector('main').addEventListener('input', (e) => {
+    if (e.target.closest('#citiesContainer, #sec-general')) markGeneralDirty();
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (pendingSaves.size) e.preventDefault();
+  });
   document.getElementById('addCityBtn').addEventListener('click', addCity);
   document.getElementById('exportSettingsBtn').addEventListener('click', exportSettings);
   document.getElementById('importSettingsInput').addEventListener('change', async (e) => {
@@ -109,8 +131,19 @@ function createBudgetSourceListBlock(budgetLabel, city, initialList) {
   const ol = document.createElement('ol');
   ol.className = 'source-list';
 
-  const status = document.createElement('span');
-  status.className = 'hint bs-status';
+  const context = { budgetLabel, city };
+  const excelValue = `${budgetLabel}::${city}`;
+  const changed = () => {
+    renderList();
+    markDirty(`bs:${excelValue}`, async () => {
+      if (list.length) {
+        await saveMapping(MAP_TYPES.budgetSource, excelValue, list[0], context, { siteValues: [...list] });
+      } else {
+        // Empty list => this combo is unconfigured; remove any stored mapping.
+        await deleteMapping(MAP_TYPES.budgetSource, excelValue, context);
+      }
+    });
+  };
 
   const renderList = () => {
     ol.innerHTML = '';
@@ -123,18 +156,18 @@ function createBudgetSourceListBlock(budgetLabel, city, initialList) {
       const up = miniBtn('↑', () => {
         if (i > 0) {
           [list[i - 1], list[i]] = [list[i], list[i - 1]];
-          renderList();
+          changed();
         }
       });
       const down = miniBtn('↓', () => {
         if (i < list.length - 1) {
           [list[i + 1], list[i]] = [list[i], list[i + 1]];
-          renderList();
+          changed();
         }
       });
       const rm = miniBtn('✕', () => {
         list.splice(i, 1);
-        renderList();
+        changed();
       });
       li.append(name, up, down, rm);
       ol.appendChild(li);
@@ -158,25 +191,12 @@ function createBudgetSourceListBlock(budgetLabel, city, initialList) {
     if (!value) return;
     if (!list.some((s) => s.toLowerCase() === value.toLowerCase())) list.push(value);
     input.value = '';
-    renderList();
+    changed();
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addBtn.click();
   });
-  const context = { budgetLabel, city };
-  const excelValue = `${budgetLabel}::${city}`;
-  const saveBtn = miniBtn('שמור', async () => {
-    if (list.length) {
-      await saveMapping(MAP_TYPES.budgetSource, excelValue, list[0], context, { siteValues: [...list] });
-      status.textContent = '✓ נשמר';
-    } else {
-      // Empty list => this combo is unconfigured; remove any stored mapping.
-      await deleteMapping(MAP_TYPES.budgetSource, excelValue, context);
-      status.textContent = 'נמחק';
-    }
-  });
-  saveBtn.classList.add('primary');
-  addWrap.append(input, addBtn, saveBtn, status);
+  addWrap.append(input, addBtn);
 
   block.append(heading, ol, addWrap);
   renderList();
@@ -233,10 +253,12 @@ async function renderBudgetBalances() {
     input.type = 'number';
     input.className = 'balance-input';
     input.value = amount;
-    input.addEventListener('change', async () => {
-      const all = await getBudgetSourceRemaining();
-      all[name] = Number(input.value) || 0;
-      await saveBudgetSourceRemaining(all);
+    input.addEventListener('input', () => {
+      markDirty(`bal:${name}`, async () => {
+        const all = await getBudgetSourceRemaining();
+        all[name] = Number(input.value) || 0;
+        await saveBudgetSourceRemaining(all);
+      });
     });
     const rm = miniBtn('✕', async () => {
       const all = await getBudgetSourceRemaining();
@@ -271,7 +293,10 @@ function createCityRow(name, loginId, password) {
     </span>
     <button class="btn remove-city" type="button" title="הסר עיר">✕</button>
   `;
-  row.querySelector('.remove-city').addEventListener('click', () => row.remove());
+  row.querySelector('.remove-city').addEventListener('click', () => {
+    row.remove();
+    markGeneralDirty();
+  });
   const pw = row.querySelector('.city-password');
   const eye = row.querySelector('.pw-toggle');
   eye.addEventListener('click', () => {
@@ -367,12 +392,13 @@ async function renderMappings() {
       <td>${escapeHtml(row.excelValue || row.key)}</td>
       <td><input type="text" class="map-site-value" data-type="${escapeHtml(row.type)}" data-key="${escapeHtml(row.key)}" value="${escapeHtml(row.siteValue || '')}" /></td>
       <td>${escapeHtml(row.labelIndex || row.selector || '')}</td>
-      <td>${captureBtn}<button class="btn btn-sm save-map">שמור</button> <button class="btn btn-sm delete-map">מחק</button></td>
+      <td>${captureBtn}<button class="btn btn-sm delete-map">מחק</button></td>
     `;
-    tr.querySelector('.save-map').addEventListener('click', async () => {
-      const input = tr.querySelector('.map-site-value');
-      await saveMapping(row.type, row.excelValue || row.key, input.value.trim(), row.context || {});
-      await renderMappings();
+    tr.querySelector('.map-site-value').addEventListener('input', (e) => {
+      const value = e.target.value.trim();
+      markDirty(`map:${row.type}:${row.key}`, () =>
+        saveMapping(row.type, row.excelValue || row.key, value, row.context || {}),
+      );
     });
     tr.querySelector('.delete-map').addEventListener('click', async () => {
       await deleteMapping(row.type, row.excelValue || row.key, row.context || {});
@@ -434,6 +460,9 @@ function collectCities() {
 }
 
 async function saveAll() {
+  const saves = [...pendingSaves.values()];
+  pendingSaves.clear();
+  for (const save of saves) await save(); // one at a time: several share one storage key
   const collected = collectCities();
   settings.cities = collected.cities;
   cityCredentials = collected.creds;
@@ -447,10 +476,16 @@ async function saveAll() {
   // here - drop any override left over from before, so code defaults always win.
   delete settings.selectors;
   await saveSettings(settings);
-  document.getElementById('saveStatus').textContent = '✓ נשמר';
+  const status = document.getElementById('saveStatus');
+  status.classList.remove('dirty');
+  status.textContent = '✓ נשמר';
   setTimeout(() => {
-    document.getElementById('saveStatus').textContent = '';
+    if (!pendingSaves.size) status.textContent = '';
   }, 2000);
+  if (saves.length) {
+    await renderBudgetSourceLists();
+    await renderMappings();
+  }
 }
 
 /** Settings export/import covers cities + general timing settings + all

@@ -136,3 +136,4 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .pw-wrap input { padding-inline-start: 36px; }
 .pw-toggle { position: absolute; inset-inline-start: 4px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; cursor: pointer; font-size: 15px; padding: 4px 6px; border-radius: 6px; line-height: 1; }
 .pw-toggle:hover { background: #eceff6; }
+#saveStatus.dirty { color: #b45309; }
