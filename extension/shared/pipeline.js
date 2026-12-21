@@ -745,7 +745,10 @@ export function mergeRequestsOnReupload(existingRequests, newRequests) {
   const existingById = new Map((existingRequests || []).map((r) => [r.requestId, r]));
   return newRequests.map((req) => {
     const prev = existingById.get(req.requestId);
-    return prev ? { ...req, steps: prev.steps } : req;
+    // `direct` is the background-send record: keeping it stops a re-upload from resending a
+    // request whose earlier send was cut off (see ft-direct.js directSkipReason).
+    if (!prev) return req;
+    return prev.direct ? { ...req, steps: prev.steps, direct: prev.direct } : { ...req, steps: prev.steps };
   });
 }
 

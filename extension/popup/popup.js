@@ -38,6 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { canPickFileHandle, pickExcelFileHandle, saveFileHandle, loadFileHandle, ensureReadPermission } from '../shared/file-handle.js';
+import { toDirectInput, todayISO, stepOfStage, directSkipReason } from '../shared/ft-direct.js';
 import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
@@ -196,6 +197,7 @@ async function init() {
   // A list read left over from a panel that was closed mid-way: take its hook out.
   unregisterListRecorder();
   $('fillFromCurrentBtn').addEventListener('click', () => runFillFromCurrent());
+  $('directFromCurrentBtn').addEventListener('click', () => runDirectFromCurrent());
   $('markSuccessBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FILLED));
   $('markFailureBtn').addEventListener('click', () => overrideRequestStatus(STEP_STATUS.FAILED));
   $('saveMappingBtn').addEventListener('click', saveMappingAndContinue);
@@ -1584,11 +1586,13 @@ function setAutomationRunning(on, batch = false) {
   document.querySelectorAll('.step-tab').forEach((tab) => {
     tab.disabled = on;
   });
+  const directBtn = $('directFromCurrentBtn');
+  if (directBtn) directBtn.disabled = on;
   const batchBtn = $('fillFromCurrentBtn');
   if (batchBtn) {
     if (batch) {
       batchBtn.disabled = false;
-      batchBtn.textContent = on ? '■ עצור' : 'מלא בקשות מהנוכחית';
+      batchBtn.textContent = on ? '■ עצור' : '⏩ מלא בטפסים מהנוכחית';
     } else {
       batchBtn.disabled = on;
     }
@@ -1663,6 +1667,94 @@ async function runFillFromCurrent() {
   }
 }
 
+/** Saves the background-send record on a request (see ft-direct.js directSkipReason). */
+async function setDirectState(requestId, direct) {
+  const req = session.requests.find((r) => r.requestId === requestId);
+  if (!req) return;
+  req.direct = { ...direct, at: new Date().toISOString() };
+  await saveSession(session);
+}
+
+/** "⚡ הזנה ברקע מהנוכחית": sends every request from the current one onward straight to the
+ * site's API from a background tab (ft-direct.js) - no form filling, no clicks. Respects the
+ * row-list filter. A request is marked 'sending' BEFORE anything is written, so if the run is
+ * cut off mid-request it is never resent automatically. Click again to stop after the
+ * request in flight. */
+async function runDirectFromCurrent() {
+  const btn = $('directFromCurrentBtn');
+  if (automationRunning) {
+    stopRequested = true;
+    btn.textContent = '⏳ עוצר…';
+    btn.disabled = true;
+    log('בקשת עצירה…');
+    return;
+  }
+  stopRequested = false;
+  setAutomationRunning(true);
+  btn.disabled = false;
+  btn.textContent = '■ עצור';
+  const dateISO = todayISO();
+  let sent = 0;
+  let failed = 0;
+  try {
+    log('— הזנה ברקע: מתחיל —');
+    for (let i = session.currentIndex; i < session.requests.length; i++) {
+      if (stopRequested) break;
+      const req = session.requests[i];
+      if (!matchesFilter(req)) continue;
+      const f = req.fields || {};
+      const who = `בקשה ${i + 1} (${f.firstName || ''} ${f.lastName || ''}, ${f.idNumber || ''})`;
+      const skip = directSkipReason(req, { isDone: isRequestDone(req), fillable: isFillable(req) });
+      if (skip) {
+        log(`${who}: מדלג – ${skip}`);
+        continue;
+      }
+      session.currentIndex = i;
+      await setDirectState(req.requestId, { status: 'sending' });
+      showCurrentRow();
+
+      let res;
+      try {
+        res = await chrome.runtime.sendMessage({ type: 'DIRECT_SUBMIT', input: toDirectInput(req, { dateISO }) });
+      } catch (e) {
+        res = { ok: false, stage: 'auth', submitted: false, error: e.message };
+      }
+      res = res || { ok: false, stage: 'auth', submitted: false, error: 'אין תשובה' };
+      for (const w of res.warnings || []) log(`${who}: ⚠ ${w}`);
+
+      if (res.ok) {
+        sent++;
+        await setDirectState(req.requestId, { status: 'done', recordId: res.recordId, contactId: res.contactId });
+        for (const step of [1, 2, 3]) await setStepStatus(session, req.requestId, step, STEP_STATUS.FILLED);
+        log(`${who}: ✓ הוזנה ${f.amount} ₪ – ${f.itemSiteValue} (רשומה ${res.recordId})`);
+      } else {
+        failed++;
+        const unknown = res.submitted;
+        await setDirectState(req.requestId, { status: unknown ? 'unknown' : 'failed', error: res.error });
+        await setStepStatus(session, req.requestId, stepOfStage(res.stage), STEP_STATUS.FAILED);
+        log(`${who}: ✗ ${res.error}${unknown ? ' – ייתכן שהבקשה כן נשמרה, בדוק ברשימת הבקשות' : ''}`);
+        // The site isn't logged in: every following request would fail the same way.
+        if (res.stage === 'auth') break;
+      }
+      renderRowList();
+      updateProgress();
+    }
+    log(stopRequested ? 'הופסק ע"י המפעיל' : `— הזנה ברקע הסתיימה: ${sent} הוזנו, ${failed} נכשלו —`);
+  } catch (err) {
+    log(`שגיאה: ${err.message}`);
+  } finally {
+    await chrome.runtime.sendMessage({ type: 'DIRECT_DONE' }).catch(() => {});
+    stopRequested = false;
+    setAutomationRunning(false);
+    btn.disabled = false;
+    btn.textContent = '⚡ הזנה ברקע מהנוכחית';
+    await persistLog();
+    showCurrentRow();
+    renderRowList();
+    updateProgress();
+  }
+}
+
 /** Manual override: force all three stages of the current request to one status
  * (FILLED = mark the whole row as success, FAILED = mark it as failure), for when
  * the automatic detection got it wrong. */
@@ -1672,6 +1764,12 @@ async function overrideRequestStatus(status) {
   if (!request) return;
   for (const step of [1, 2, 3]) {
     await setStepStatus(session, request.requestId, step, status);
+  }
+  // A background send whose outcome was unknown is blocked from resending; marking the
+  // request as failed (after checking the site's list) is the operator's way to release it.
+  if (request.direct && status === STEP_STATUS.FAILED) {
+    delete request.direct;
+    await saveSession(session);
   }
   log(
     status === STEP_STATUS.FILLED
