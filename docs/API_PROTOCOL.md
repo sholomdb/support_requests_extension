@@ -46,3 +46,18 @@ The site resolves the city from its text (`e229:ft_text`); a new beneficiary nee
 - מטה בנימין: `e233` (settlement) is sent as text, untested.
 - Whether calls work from the extension's service worker with no site tab at all. The background
   run therefore opens its own site tab (not focused) and sends from inside it.
+
+## Several cities at once (dashboard, v1.40)
+
+- Each city logs in on its own (smart-v SMS flow). Right after its verify call - while the
+  browser's cookie login is that city's - the home page is fetched once and its `svParams` are
+  kept with the city's tokens (`chrome.storage.local.cityAuth`). Every later call of that city
+  sends its own tokens and `svParams`, whatever the browser's site tab is logged in as.
+- Safety check before a city is kept: `svParams[a5193b3f-…]` (operator id number) must equal
+  the city's login id, and no other city may have the same account (`ec14481b-…`).
+- **Assumption to verify live:** calls are authorized by the token headers alone, so a later
+  login of another city (which replaces the browser cookie) does not end an earlier city's
+  session. If it does, the city's calls fail with an auth error and the card asks to log in again.
+- Request list for the check: the list call is learned once from the site's own Aid_list page
+  (background tab, recorder hook) and replayed per city with every page value swapped for the
+  city's (`buildListReplay`).

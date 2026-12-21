@@ -506,11 +506,14 @@ export async function ftReadBalances(input, deps) {
   let headers = null;
   const ls = env.localStorage;
   const tokens = {};
-  for (let i = 0; i < ls.length; i++) {
+  for (let i = 0; !input.authHeaders && i < ls.length; i++) {
     const v = ls.getItem(ls.key(i));
     if (/^[0-9a-f]{704}$/.test(v || '')) tokens[ls.key(i).length] = v;
   }
-  if (tokens[21] && tokens[22]) {
+  // A city's own login (multi-city mode) always wins over whatever the site tab is logged in as.
+  if (input.authHeaders) {
+    headers = { kbgr8jmwl3r1ffbw3nilg: input.authHeaders.kbgr8jmwl3r1ffbw3nilg, tc4gftmj5twjryy3bxcbqs3n: input.authHeaders.tc4gftmj5twjryy3bxcbqs3n };
+  } else if (tokens[21] && tokens[22]) {
     headers = { kbgr8jmwl3r1ffbw3nilg: tokens[21], tc4gftmj5twjryy3bxcbqs3n: tokens[22] };
   } else {
     const fb = input.fallbackAuthHeaders || {};
@@ -518,10 +521,10 @@ export async function ftReadBalances(input, deps) {
     headers = { kbgr8jmwl3r1ffbw3nilg: fb.kbgr8jmwl3r1ffbw3nilg, tc4gftmj5twjryy3bxcbqs3n: fb.tc4gftmj5twjryy3bxcbqs3n };
   }
   headers = { 'Content-Type': 'application/json', fturl: HOME, ...headers };
-  let svParams = null;
+  let svParams = input.svParams || null;
   try {
-    const tag = env.document && env.document.getElementById('__FT__STATIC__');
-    svParams = tag ? JSON.parse(tag.textContent).svParams : null;
+    const tag = !svParams && env.document && env.document.getElementById('__FT__STATIC__');
+    if (tag) svParams = JSON.parse(tag.textContent).svParams;
   } catch (e) {
     svParams = null;
   }
