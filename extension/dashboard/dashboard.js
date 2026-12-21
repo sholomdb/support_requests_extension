@@ -542,9 +542,14 @@ async function runCity(city, { only = null } = {}) {
         log(city, `${who(ws, req)}: ✓ ${f.amount} ₪ – ${f.itemSiteValue} (רשומה ${res.recordId})`);
       } else {
         failed++;
-        await setDirect(city, req, { status: res.submitted ? 'unknown' : 'failed', error: res.error });
+        const stage = STAGE_LABELS[res.stage] || res.stage;
+        const person = res.ids?.existing == null ? '' : res.ids.existing ? 'מוטב קיים' : 'מוטב חדש';
+        // What was sent when the site refused the beneficiary's details - shown in the details
+        // pane, so the refused field can be found.
+        const sentState = res.stage === 'mutav' && res.mutavState ? mutavSummary(res.mutavState) : undefined;
+        await setDirect(city, req, { status: res.submitted ? 'unknown' : 'failed', error: res.error, stage: res.stage, person, sentState });
         req.steps = { ...req.steps, [stepOfStage(res.stage)]: STEP_STATUS.FAILED };
-        log(city, `${who(ws, req)}: ✗ ${res.error}${res.submitted ? ' – ייתכן שנשמרה, בדוק באתר' : ''}`);
+        log(city, `${who(ws, req)}: ✗ [${stage}${person ? `, ${person}` : ''}] ${res.error}${res.submitted ? ' – ייתכן שנשמרה, בדוק באתר' : ''}`);
         if (res.blocked) {
           stopAll(`האתר החזיר תשובה שנראית כמו הגבלת בקשות (${city})`);
           break;
@@ -568,6 +573,32 @@ async function runCity(city, { only = null } = {}) {
     render();
     if (drawerCity === city) renderDrawer();
   }
+}
+
+const STAGE_LABELS = {
+  auth: 'התחברות',
+  lookup: 'חיפוש ת.ז.',
+  catalog: 'קטלוג',
+  source: 'מקור תקציב',
+  supplier: 'ספק',
+  check: 'בדיקות',
+  mutav: 'שמירת פרטי המוטב',
+  final: 'שליחת הבקשה',
+};
+
+// The beneficiary form fields, by the site's element id, for the details pane.
+const MUTAV_FIELDS = {
+  e199: 'ת.ז.', e200: 'משפחה', e201: 'פרטי', e217: 'לידה', e209: 'מגדר', e210: 'מגזר', e212: 'מצב משפחתי', e213: 'נפשות',
+  e2848: 'ניצול שואה', e216: 'ארץ לידה', e218: 'סיווג', e223: 'רחוב', e224: 'בניין', e229: 'עיר', e233: 'ישוב', e231: 'נייד', e232: 'טלפון',
+  e225: 'e225', e227: 'e227', e228: 'e228', e230: 'e230',
+};
+function mutavSummary(state) {
+  const out = [];
+  for (const [k, v] of Object.entries(state || {})) {
+    const m = /^view:p43##p43:(e\d+)(?::(?:ftListValue|ft_text))?$/.exec(k);
+    if (m && MUTAV_FIELDS[m[1]]) out.push(`${MUTAV_FIELDS[m[1]]}=${v === '' || v == null ? '(ריק)' : v}`);
+  }
+  return out.join(' · ');
 }
 
 function stopCity(city) {
@@ -1142,7 +1173,8 @@ function renderRequests() {
   ];
   if (sel.errors?.length) parts.push(`⚠ ${sel.errors.map((e) => e.reason).join('; ')}`);
   if (sel.direct?.recordId) parts.push(`רשומה באתר: ${sel.direct.recordId}`);
-  if (sel.direct?.error) parts.push(`שגיאה אחרונה: ${sel.direct.error}`);
+  if (sel.direct?.error) parts.push(`שגיאה אחרונה${sel.direct.stage ? ` (${STAGE_LABELS[sel.direct.stage] || sel.direct.stage}${sel.direct.person ? `, ${sel.direct.person}` : ''})` : ''}: ${sel.direct.error}`);
+  if (sel.direct?.sentState) parts.push(`נשלח לאתר: ${sel.direct.sentState}`);
   d.textContent = parts.join('\n');
 }
 
