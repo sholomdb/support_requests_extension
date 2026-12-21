@@ -1,3 +1,5 @@
+import { ftDirectSubmit } from '../shared/ft-direct.js';
+
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 // The API traffic recorder was removed - drop its stored log/flag from older installs.
@@ -5,11 +7,80 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.local.remove(['apiTrafficLog', 'apiRecording']).catch(() => {});
 });
 
+const SITE_HOME = 'https://ifcjil.formtitan.com/ftproject/ifcjaid/IFCJAIDHOME';
+const WORKER_TAB_KEY = 'directWorkerTabId';
+
+function waitForTabComplete(tabId, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      reject(new Error('האתר לא נטען בזמן'));
+    }, timeoutMs);
+    function onUpdated(id, info) {
+      if (id === tabId && info.status === 'complete') {
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        resolve();
+      }
+    }
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.get(tabId).then((t) => {
+      if (t.status === 'complete') onUpdated(tabId, { status: 'complete' });
+    }, reject);
+  });
+}
+
+/** The background run's own site tab: opened once, in the background (never focused), and
+ * reused for every request of the run. Requests are sent from inside it so they go out
+ * exactly like the site's own calls (same origin, the site's own session). */
+async function workerTab() {
+  const { [WORKER_TAB_KEY]: saved } = await chrome.storage.session.get(WORKER_TAB_KEY);
+  if (saved) {
+    try {
+      const t = await chrome.tabs.get(saved);
+      if (t.url?.startsWith('https://ifcjil.formtitan.com/')) return t.id;
+    } catch (e) {
+      /* closed */
+    }
+  }
+  const tab = await chrome.tabs.create({ url: SITE_HOME, active: false });
+  await chrome.storage.session.set({ [WORKER_TAB_KEY]: tab.id });
+  await waitForTabComplete(tab.id);
+  return tab.id;
+}
+
+async function closeWorkerTab() {
+  const { [WORKER_TAB_KEY]: saved } = await chrome.storage.session.get(WORKER_TAB_KEY);
+  await chrome.storage.session.remove(WORKER_TAB_KEY);
+  if (saved) await chrome.tabs.remove(saved).catch(() => {});
+}
+
+async function directSubmit(input) {
+  const tabId = await workerTab();
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: ftDirectSubmit,
+    args: [input],
+  });
+  return res?.result || { ok: false, stage: 'auth', submitted: false, error: 'לא התקבלה תשובה מלשונית האתר' };
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === 'GET_ACTIVE_TAB') {
     chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       sendResponse({ tabId: tab?.id, url: tab?.url });
     });
+    return true;
+  }
+  if (message.type === 'DIRECT_SUBMIT') {
+    directSubmit(message.input).then(sendResponse, (e) =>
+      sendResponse({ ok: false, stage: 'auth', submitted: false, error: e.message || String(e) }),
+    );
+    return true;
+  }
+  if (message.type === 'DIRECT_DONE') {
+    closeWorkerTab().then(() => sendResponse({ ok: true }));
     return true;
   }
   return false;

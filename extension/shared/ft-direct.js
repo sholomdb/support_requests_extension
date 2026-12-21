@@ -401,3 +401,28 @@ export function todayISO(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
+
+/** Which of the side panel's three steps a failed stage belongs to (for the ✗ mark). */
+export function stepOfStage(stage) {
+  if (stage === 'auth' || stage === 'lookup' || stage === 'mutav') return 1;
+  if (stage === 'catalog') return 2;
+  return 3;
+}
+
+/**
+ * Why a request must NOT be sent in a background run (or '' if it may be sent).
+ * `request.direct` is the background-send record kept on the request:
+ *   { status: 'sending' | 'done' | 'failed' | 'unknown', recordId?, error?, at }
+ * 'sending'/'unknown' mean a final push may have reached the site without our knowing the
+ * result - never resend those automatically (that is how double submissions happen).
+ */
+export function directSkipReason(request, { isDone, fillable }) {
+  const d = request.direct || {};
+  if (d.status === 'done' || isDone) return 'כבר הוזנה';
+  if (d.status === 'sending' || d.status === 'unknown') {
+    return 'ייתכן שכבר נשלחה (הריצה הקודמת נקטעה) – בדוק ברשימת הבקשות באתר, ואם לא קיימת סמן "✗ סמן ככישלון" ונסה שוב';
+  }
+  if (!fillable) return 'דורשת תיקון';
+  if (request.outOfBudget) return 'חורגת מתקציב';
+  return '';
+}
