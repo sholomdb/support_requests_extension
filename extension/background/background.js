@@ -57,12 +57,18 @@ async function closeWorkerTab() {
 
 async function directSubmit(input) {
   const tabId = await workerTab();
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: 'MAIN',
-    func: ftDirectSubmit,
-    args: [input],
-  });
+  let res;
+  try {
+    [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: ftDirectSubmit,
+      args: [input],
+    });
+  } catch (e) {
+    // Nothing ran in the page, so nothing was sent.
+    return { ok: false, stage: 'auth', submitted: false, error: `לשונית האתר ברקע לא נטענה (${e.message}) – בדוק את החיבור לאינטרנט ושהאתר פתוח` };
+  }
   return res?.result || { ok: false, stage: 'auth', submitted: false, error: 'לא התקבלה תשובה מלשונית האתר' };
 }
 
