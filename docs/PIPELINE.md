@@ -52,7 +52,7 @@ any of this — it's the single place fix/validate logic lives.
 | householdSize | נפשות | first number in the cell; empty/0 → inferred from the resolved marital status (married → 2, else 1; both empty → 2) | must be > 0 | 1 |
 | holocaustSurvivor | ניצול שואה | explicit כן/לא (yes/no) wins; empty/unrecognized → `כן` for the ניצולי שואה budget, else `לא` | – | 1 |
 | birthDate | תאריך לידה | normalize to DD/MM/YYYY; empty → `01/01/2000` | must be a real date | 1 |
-| street / building | רחוב / בנין | trim/normalize; both optional (empty → left as-is on the site) | – | 1 |
+| street / building | רחוב / בנין | trim/normalize; no commas (the site refuses them: a part that only repeats the city is dropped, other commas become spaces); both optional (empty → left as-is on the site) | – | 1 |
 | citySearch | שם הרשות | empty → the logged-in account's city (`accountCityFromSources`: from the home-page budget sources read via "קרא יתרות", matched to the Settings source lists or to a city name in the source name); unknown → row invalid, never prompted; **mapped** (city), falls back to `getCitySiteSearch` | required (resolved) | 1 |
 | settlement | ישוב | only when city is מטה בנימין | required if מטה בנימין | 1 |
 | birthCountry | ארץ לידה | empty → `ישראל`; **mapped** (exact site option resolves as-is) | required (resolved) | 1 |

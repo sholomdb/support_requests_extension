@@ -96,6 +96,14 @@ function defaultOutputAs(field) {
  * file's byte size (xlsx re-compression) even for a one-character edit - keying
  * on size would treat every fix as a new file and defeat the merge entirely.
  */
+/** An address cell without commas (the site refuses them), minus a part that is only the city. */
+export function addressText(value, raw = {}) {
+  const parts = String(value ?? '').split(/[,،]/).map(normalizeText).filter(Boolean);
+  const places = new Set([raw.city, raw.settlement].map(normalizeText).filter(Boolean));
+  const kept = parts.length > 1 ? parts.filter((p, i) => i === 0 || !places.has(p)) : parts;
+  return normalizeText(kept.join(' '));
+}
+
 export function fileIdOf(fileName) {
   return normalizeText(fileName).toLowerCase();
 }
@@ -147,8 +155,10 @@ const FIELD_PIPELINE = [
     fix: (raw) => normalizeBirthDate(raw.birthDate) || D.birthDate,
     validate: (v) => (isValidBirthDate(v) ? null : 'תאריך לידה לא תקין'),
   },
-  { key: 'street', step: 1, fix: (raw) => normalizeText(raw.street) },
-  { key: 'building', step: 1, fix: (raw) => normalizeText(raw.building) },
+  // The site refuses a comma in any address field ("רחוב אין להזין פסיק בשדות כתובת"). A part
+  // that only repeats the city ("מבוא הדס, בית אל") is dropped; other commas become spaces.
+  { key: 'street', step: 1, fix: (raw) => addressText(raw.street, raw) },
+  { key: 'building', step: 1, fix: (raw) => addressText(raw.building, raw) },
   {
     key: 'citySearch',
     step: 1,
