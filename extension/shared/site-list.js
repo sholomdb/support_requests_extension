@@ -118,3 +118,29 @@ export function parseListResponse(text) {
   const total = Number(data[LIST_CALL.totalRowsKey]);
   return { rows, total: Number.isFinite(total) ? total : rows.length };
 }
+
+/**
+ * The list call, sent again for another city: `template` is a list call the site page itself
+ * sent once ({ body, svParams } - the body and the page's own values at that time). Every
+ * value in the body that was one of the page's values (the account id, the operator…) is
+ * swapped for the same value of `citySv`, and the from-date is set. So the call reads the
+ * list of the city whose values (and tokens) it carries. Returns the new body text.
+ */
+export function buildListReplay(template, { fromDate, citySv = {} }) {
+  const json = JSON.parse(template.body);
+  const data = json?.data;
+  if (!data?.list) throw new Error('תבנית קריאת הרשימה אינה תקינה');
+  const swap = new Map();
+  for (const [k, v] of Object.entries(template.svParams || {})) {
+    if (typeof v === 'string' && v && citySv[k] != null && citySv[k] !== v) swap.set(v, String(citySv[k]));
+  }
+  for (const row of Object.values(data.list)) {
+    if (!row || typeof row !== 'object') continue;
+    for (const [k, v] of Object.entries(row)) {
+      if (k === LIST_CALL.fromDateField) row[k] = fromDate;
+      else if (typeof v === 'string' && swap.has(v)) row[k] = swap.get(v);
+    }
+  }
+  data.elemUID = LIST_CALL.elemUID;
+  return JSON.stringify(json);
+}

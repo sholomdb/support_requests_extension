@@ -83,3 +83,38 @@ export async function ensureReadPermission(handle) {
     return false;
   }
 }
+
+/** The dashboard's picker: any number of Excel files at once; [] if cancelled. */
+export async function pickExcelFileHandles() {
+  try {
+    return await window.showOpenFilePicker({
+      multiple: true,
+      types: [
+        {
+          description: 'Excel',
+          accept: {
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+            'application/vnd.ms-excel': ['.xls'],
+          },
+        },
+      ],
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError') return [];
+    throw e;
+  }
+}
+
+/** A dashboard file's handle, kept per city + file so 🔄 can read that file again. */
+export async function saveFileHandleFor(key, handle) {
+  if (!handle) return;
+  await withStore('readwrite', (s) => s.put(handle, `ws::${key}`));
+}
+
+export async function loadFileHandleFor(key) {
+  try {
+    return (await withStore('readonly', (s) => s.get(`ws::${key}`))) || null;
+  } catch (e) {
+    return null;
+  }
+}

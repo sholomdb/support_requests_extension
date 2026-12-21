@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>מזין בקשות סיוע – ערים</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">₪</div>
+      <div>
+        <h1>מזין בקשות סיוע</h1>
+        <span class="muted small" id="appVersion"></span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-primary" id="addFilesBtn" type="button">＋ הוספת קבצים</button>
+      <input type="file" id="fileInput" accept=".xlsx,.xls" multiple hidden />
+      <div class="select-wrap">
+        <select id="addCitySelect" aria-label="הוספת עיר בלי קובץ">
+          <option value="">＋ עיר</option>
+        </select>
+      </div>
+      <button class="btn" id="loginAllBtn" type="button" title="שולח קוד SMS לכל עיר שאינה מחוברת">🔑 התחבר לכל הערים</button>
+      <button class="btn btn-go" id="runAllBtn" type="button" title="מתחיל הזנה ברקע בכל עיר מחוברת">▶ הזן בכל הערים</button>
+      <button class="btn btn-stop hidden" id="stopAllBtn" type="button">■ עצור הכל</button>
+      <button class="btn btn-ghost" id="settingsBtn" type="button" title="הגדרות">⚙</button>
+      <button class="btn btn-ghost small" id="classicBtn" type="button" title="הפאנל הישן – מילוי טפסים על המסך">פאנל קלאסי</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="intake hidden" id="intake" aria-label="קבצים חדשים">
+      <div class="section-head">
+        <h2>קבצים חדשים – לאיזו עיר כל קובץ?</h2>
+        <span class="muted small">כמה קבצים לאותה עיר מתאחדים לרשימה אחת</span>
+      </div>
+      <table class="intake-table">
+        <thead><tr><th>קובץ</th><th>שורות</th><th>סכום</th><th>עיר בקובץ</th><th>שייך לעיר</th><th></th></tr></thead>
+        <tbody id="intakeBody"></tbody>
+      </table>
+      <div class="intake-actions">
+        <button class="btn btn-primary" id="intakeConfirmBtn" type="button">הוסף לרשימות</button>
+        <button class="btn btn-ghost" id="intakeCancelBtn" type="button">ביטול</button>
+      </div>
+    </section>
+
+    <section class="empty hidden" id="emptyState">
+      <div class="empty-card">
+        <div class="empty-icon" aria-hidden="true">📂</div>
+        <h2>אין עדיין ערים</h2>
+        <p class="muted">הוסף קובץ אקסל אחד או יותר ושייך כל קובץ לעיר. לכל עיר תהיה רשימה, התחברות ויתרות משלה.</p>
+        <button class="btn btn-primary" id="emptyAddBtn" type="button">＋ הוספת קבצים</button>
+      </div>
+    </section>
+
+    <section class="cities" id="cities" aria-label="ערים"></section>
+  </main>
+
+  <!-- city details -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="drawer hidden" id="drawer" aria-label="פרטי עיר">
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawerTitle"></h2>
+        <span class="muted small" id="drawerSub"></span>
+      </div>
+      <button class="btn btn-ghost" id="drawerClose" type="button" aria-label="סגור">✕</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="requests" type="button" role="tab">בקשות</button>
+      <button class="tab" data-tab="balances" type="button" role="tab">יתרות</button>
+      <button class="tab" data-tab="recon" type="button" role="tab">בדיקת התאמה</button>
+      <button class="tab" data-tab="log" type="button" role="tab">יומן</button>
+    </nav>
+
+    <div class="tab-panel" id="tab-requests">
+      <div class="toolbar">
+        <select id="reqFilter" aria-label="סינון">
+          <option value="all">הכל</option>
+          <option value="pending">ממתינות</option>
+          <option value="failed">נכשלו</option>
+          <option value="unknown">לבדוק באתר</option>
+          <option value="needsfix">דורשות תיקון</option>
+          <option value="oob">חורגות מתקציב</option>
+          <option value="done">הוזנו</option>
+        </select>
+        <input type="search" id="reqSearch" placeholder="חיפוש שם / ת.ז." />
+        <span class="spacer"></span>
+        <button class="btn btn-sm" id="sendOneBtn" type="button" disabled>⚡ שלח רק את המסומנת</button>
+        <button class="btn btn-sm" id="markOkBtn" type="button" disabled>✓ סמן הצלחה</button>
+        <button class="btn btn-sm" id="markFailBtn" type="button" disabled title="משחרר בקשה ש&quot;לבדוק באתר&quot; לשליחה חוזרת">✗ סמן כישלון</button>
+      </div>
+      <div class="table-wrap">
+        <table class="req-table">
+          <thead><tr><th>#</th><th>שם</th><th>ת.ז.</th><th>פריט</th><th>סכום</th><th>מקור</th><th>סטטוס</th></tr></thead>
+          <tbody id="reqBody"></tbody>
+        </table>
+      </div>
+      <div class="req-detail muted small" id="reqDetail"></div>
+    </div>
+
+    <div class="tab-panel hidden" id="tab-balances">
+      <div class="toolbar">
+        <span class="muted small" id="balancesAt"></span>
+        <span class="spacer"></span>
+        <button class="btn btn-sm" id="readBalancesBtn" type="button">↻ קרא יתרות מהאתר</button>
+      </div>
+      <table class="bal-table">
+        <thead><tr><th>מקור תקציב</th><th>יתרה באתר</th><th>נדרש לרשימה</th><th>יישאר</th></tr></thead>
+        <tbody id="balBody"></tbody>
+      </table>
+    </div>
+
+    <div class="tab-panel hidden" id="tab-recon">
+      <div class="toolbar">
+        <label class="small">בקשות באתר מתאריך <input type="date" id="reconFrom" /></label>
+        <button class="btn btn-sm btn-primary" id="reconBtn" type="button">📥 בדוק מול האתר</button>
+        <span class="spacer"></span>
+        <button class="btn btn-sm" id="reconFixBtn" type="button" disabled>⬇ קובץ תיקונים</button>
+        <button class="btn btn-sm" id="reconExportBtn" type="button" disabled>⬇ ייצוא דוח</button>
+      </div>
+      <p class="muted small" id="reconSummary">הבדיקה קוראת את רשימת הבקשות של העיר מהאתר ברקע, עם ההתחברות של העיר, ומשווה לקבצים שלה.</p>
+      <ul class="recon-list" id="reconList"></ul>
+    </div>
+
+    <div class="tab-panel hidden" id="tab-log">
+      <div class="toolbar">
+        <span class="spacer"></span>
+        <button class="btn btn-sm" id="downloadLogBtn" type="button">⬇ הורד יומן</button>
+      </div>
+      <pre class="log" id="logBox"></pre>
+    </div>
+  </aside>
+
+  <!-- mapping question -->
+  <div class="modal-backdrop hidden" id="mapModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mapTitle">
+      <h2 id="mapTitle">ערך לא מוכר באקסל</h2>
+      <p class="muted small" id="mapCity"></p>
+      <dl class="kv">
+        <dt>סוג</dt><dd id="mapType"></dd>
+        <dt>ערך באקסל</dt><dd id="mapExcel"></dd>
+        <dt>שורות</dt><dd id="mapCount"></dd>
+      </dl>
+      <label class="small">ערך באתר</label>
+      <select id="mapSelect"></select>
+      <input type="text" id="mapText" class="hidden" placeholder="הקלד ערך באתר" />
+      <div id="mapSourceWrap" class="hidden">
+        <button class="btn btn-sm" id="mapAddSource" type="button">＋ הוסף מקור לרשימה</button>
+        <ol class="source-list" id="mapSourceList"></ol>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="mapSave" type="button">שמור והמשך</button>
+        <button class="btn btn-ghost" id="mapSkip" type="button">דלג</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="../lib/xlsx.full.min.js"></script>
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>
