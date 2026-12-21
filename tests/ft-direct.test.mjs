@@ -205,6 +205,18 @@ describe('ftDirectSubmit', () => {
     assert.equal(site.calls.length, 0);
   });
 
+  test('logged in via the extension: uses its saved tokens when the site tab has none', async () => {
+    const site = fakeSite();
+    site.deps.localStorage = { length: 0, key: () => null, getItem: () => null };
+    const input = {
+      ...toDirectInput(REQUEST, { dateISO: '2026-12-21', dryRun: true }),
+      fallbackAuthHeaders: { kbgr8jmwl3r1ffbw3nilg: 'A'.repeat(8), tc4gftmj5twjryy3bxcbqs3n: 'B'.repeat(8), fturl: 'x' },
+    };
+    const r = await ftDirectSubmit(input, site.deps);
+    assert.equal(r.ok, true, r.error);
+    assert.ok(site.calls.length > 0);
+  });
+
   test('waits between calls, one call at a time', async () => {
     const site = fakeSite();
     const waits = [];

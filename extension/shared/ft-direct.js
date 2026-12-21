@@ -109,8 +109,18 @@ export async function ftDirectSubmit(input, deps) {
       if (/^[0-9a-f]{704}$/.test(v || '')) tokens[k.length] = v;
     }
     // The site keeps each token under an obfuscated key as long as its header name.
-    if (!tokens[21] || !tokens[22]) return fail('auth', 'האתר לא מחובר – התחבר לאתר ונסה שוב');
-    headers = { kbgr8jmwl3r1ffbw3nilg: tokens[21], tc4gftmj5twjryy3bxcbqs3n: tokens[22] };
+    if (tokens[21] && tokens[22]) {
+      headers = { kbgr8jmwl3r1ffbw3nilg: tokens[21], tc4gftmj5twjryy3bxcbqs3n: tokens[22] };
+    } else {
+      // Logged in through the extension's own login button: the tokens are kept by the
+      // extension, not in the site's localStorage.
+      const fb = input.fallbackAuthHeaders || {};
+      if (!fb.kbgr8jmwl3r1ffbw3nilg || !fb.tc4gftmj5twjryy3bxcbqs3n) {
+        return fail('auth', 'האתר לא מחובר – התחבר לאתר ונסה שוב');
+      }
+      headers = { kbgr8jmwl3r1ffbw3nilg: fb.kbgr8jmwl3r1ffbw3nilg, tc4gftmj5twjryy3bxcbqs3n: fb.tc4gftmj5twjryy3bxcbqs3n };
+      note('auth: tokens from the extension login');
+    }
   }
   headers = { fturl: HOME, ...headers };
 
