@@ -477,3 +477,98 @@ export function directSkipReason(request, { isDone, fillable }) {
 export function requestGapMs(rand = Math.random) {
   return Math.round(8000 + rand() * 7000);
 }
+
+/**
+ * Reads the balance of every open budget source straight from the site (the same rule the
+ * request form uses for its source dropdown), one budget at a time with a pause between
+ * calls. Runs in the site tab (MAIN world), so - like ftDirectSubmit - it must be fully
+ * self-contained. Returns { ok, remaining: { [source name]: balance }, error? }; names are
+ * whitespace-normalized, matching the home page's balances table.
+ */
+export async function ftReadBalances(input, deps) {
+  const env = deps || {
+    fetch: (...a) => fetch(...a),
+    localStorage: window.localStorage,
+    document: window.document,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+  const BASE = 'https://ifcjil.formtitan.com/webprojects';
+  const HOME = 'https://ifcjil.formtitan.com/ftproject/ifcjaid/IFCJAIDHOME';
+  const ACCOUNT = 'ec14481b-095b-44b8-875c-69e87aa34b2f';
+  const DATE = '05a35fde-25e1-4823-9dc4-7e40a7523a1b';
+  const BUDGET_LABEL = 'fb183616-3946-40fb-a13b-326aa080fd42';
+  const SOURCE_LIST = 'f6ca8166-9ce6-4fe7-b08d-67e39d9a4434';
+  const SK = 'view:e424#-#p298:e424:';
+  const BALANCE = SK + 'e72fa07b-6b14-4d4d-959b-f5e091a1a605';
+  const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+
+  let headers = null;
+  const ls = env.localStorage;
+  const tokens = {};
+  for (let i = 0; i < ls.length; i++) {
+    const v = ls.getItem(ls.key(i));
+    if (/^[0-9a-f]{704}$/.test(v || '')) tokens[ls.key(i).length] = v;
+  }
+  if (tokens[21] && tokens[22]) {
+    headers = { kbgr8jmwl3r1ffbw3nilg: tokens[21], tc4gftmj5twjryy3bxcbqs3n: tokens[22] };
+  } else {
+    const fb = input.fallbackAuthHeaders || {};
+    if (!fb.kbgr8jmwl3r1ffbw3nilg || !fb.tc4gftmj5twjryy3bxcbqs3n) return { ok: false, remaining: {}, error: 'האתר לא מחובר' };
+    headers = { kbgr8jmwl3r1ffbw3nilg: fb.kbgr8jmwl3r1ffbw3nilg, tc4gftmj5twjryy3bxcbqs3n: fb.tc4gftmj5twjryy3bxcbqs3n };
+  }
+  headers = { 'Content-Type': 'application/json', fturl: HOME, ...headers };
+  let svParams = null;
+  try {
+    const tag = env.document && env.document.getElementById('__FT__STATIC__');
+    svParams = tag ? JSON.parse(tag.textContent).svParams : null;
+  } catch (e) {
+    svParams = null;
+  }
+  const accountId = svParams && svParams[ACCOUNT];
+  if (!accountId) return { ok: false, remaining: {}, error: 'לא נמצאו פרטי המשתמש המחובר באתר' };
+
+  const gap = input.callGapMs || [600, 1500];
+  const remaining = {};
+  let calls = 0;
+  try {
+    for (const label of input.budgetLabels || []) {
+      if (calls++ && env.sleep) await env.sleep(gap[0] + Math.random() * (gap[1] - gap[0]));
+      const budget = String(label).replace(/"/g, '');
+      const res = await env.fetch(`${BASE}/get/sfmapping`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          data: {
+            list: {
+              [SOURCE_LIST]: {
+                [`param#-#${ACCOUNT}`]: accountId,
+                [`param#-#${DATE}`]: input.dateISO,
+                [`param#-#${BUDGET_LABEL}`]: budget,
+                'static#-#true': '',
+                'static#-#false': '',
+              },
+            },
+            ruleUID: null,
+            guid: null,
+            processRule: 'action',
+            elemUID: 'e424',
+          },
+        }),
+      });
+      if ([403, 429, 503].includes(res.status)) return { ok: false, remaining, blocked: true, error: `האתר החזיר ${res.status}` };
+      const json = JSON.parse(await res.text());
+      if (json.status !== 'success') return { ok: false, remaining, error: 'האתר לא מחובר' };
+      const d = json.data || {};
+      const names = asList(d[SK + 'text']);
+      const balances = asList(d[BALANCE]);
+      names.forEach((n, i) => {
+        const b = Number(balances[i]);
+        if (norm(n) && Number.isFinite(b)) remaining[norm(n)] = b;
+      });
+    }
+  } catch (e) {
+    return { ok: false, remaining, error: e.message || String(e) };
+  }
+  return { ok: Object.keys(remaining).length > 0, remaining, error: Object.keys(remaining).length ? undefined : 'לא נמצאו מקורות' };
+}
