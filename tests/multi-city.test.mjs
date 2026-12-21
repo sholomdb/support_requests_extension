@@ -107,7 +107,7 @@ describe('workspace', () => {
     const ws = { balances: { remaining: { S1: 150, S2: 1000 } }, requests: [req('a', { amount: 100 }), req('b', { amount: 100 }), req('c', { amount: 50, source: 'S2', steps: STEP_STATUS.FILLED })] };
     const lines = W.balanceLines(ws);
     const s1 = lines.find((l) => l.source === 'S1');
-    assert.deepEqual(s1, { source: 'S1', balance: 150, needed: 200, short: true });
+    assert.deepEqual(s1, { source: 'S1', start: null, balance: 150, needed: 200, short: true });
     assert.equal(lines.find((l) => l.source === 'S2').needed, 0);
   });
   test('removing a file keeps its sent requests', () => {
@@ -141,5 +141,14 @@ describe('address without commas', async () => {
     assert.equal(addressText('הרצל 5, דירה 3', { city: 'בית אל' }), 'הרצל 5 דירה 3');
     assert.equal(addressText('ארץ חמדה 26', { city: 'בית אל' }), 'ארץ חמדה 26');
     assert.equal(addressText('', {}), '');
+  });
+});
+
+describe('balances at login vs now', () => {
+  test('each line carries the login balance next to the current one', () => {
+    const ws = { startBalances: { remaining: { S1: 5000 } }, balances: { remaining: { S1: 3000 } }, requests: [] };
+    const [l] = W.balanceLines(ws);
+    assert.equal(l.start, 5000);
+    assert.equal(l.balance, 3000);
   });
 });
