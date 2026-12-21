@@ -2,111 +2,141 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>הגדרות – מזין בקשות סיוע</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
-  <h1>הגדרות</h1>
-
-  <details class="card">
-    <summary>ערים ות.ז. התחברות</summary>
-    <p class="hint">לכל עיר – ת.ז. וסיסמה שבהם אתה מתחבר לאתר. הסיסמאות נשמרות במחשב זה בלבד (לא מסונכרנות), ומשמשות לכפתור "התחבר" בפופאפ עם קוד SMS.</p>
-    <div id="citiesContainer"></div>
-    <button class="btn" id="addCityBtn">+ הוסף עיר</button>
-  </details>
-
-  <details class="card">
-    <summary>כתובת האתר</summary>
-    <label>
-      URL (לזיהוי)
-      <input type="url" id="siteUrl" placeholder="https://..." />
-    </label>
-  </details>
-
-  <details class="card">
-    <summary>כללי</summary>
-    <label>
-      השהייה בין שדות (ms)
-      <input type="number" id="fillDelayMs" value="400" min="0" max="2000" />
-    </label>
-    <label>
-      המתנה אחרי חיפוש ת.ז. (ms)
-      <input type="number" id="idLookupWaitMs" value="12000" min="500" max="30000" />
-    </label>
-    <label>
-      המתנה אחרי שדה חיפוש (ms)
-      <input type="number" id="searchWaitMs" value="3000" min="500" max="30000" />
-    </label>
-    <label>
-      המתנה מרבית למעבר בין דפים (ms)
-      <input type="number" id="pageWaitMs" value="20000" min="2000" max="60000" />
-    </label>
-  </details>
-
-  <details class="card">
-    <summary>ייבוא/ייצוא הגדרות</summary>
-    <p class="hint">
-      שמירת הערים וההגדרות הכלליות לקובץ JSON, וטעינתן חזרה (למשל על מחשב אחר,
-      או כגיבוי). לא כולל selectors - אלה מוגדרים בקוד.
-    </p>
-    <div class="actions">
-      <button class="btn" id="exportSettingsBtn" type="button">⬇ הורד הגדרות (JSON)</button>
-      <label class="btn" for="importSettingsInput">⬆ העלה הגדרות (JSON)</label>
-      <input type="file" id="importSettingsInput" accept=".json" hidden />
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">₪</div>
+      <div>
+        <h1>הגדרות</h1>
+        <span class="muted small">מזין בקשות סיוע</span>
+      </div>
     </div>
-  </details>
+    <a class="btn btn-ghost" id="backToDashboard" href="../dashboard/dashboard.html">← למסך הערים</a>
+  </header>
 
-  <details class="card">
-    <summary>קטגוריות (רשימות בחירה)</summary>
-    <p class="hint">
-      הערכים שיוצעו למפעיל כשנתקלים בערך לא ידוע. פריט ומקור תקציב מתחילים ריקים
-      ומתמלאים אוטומטית בכל פעם שנבחר ערך חדש עבורם – אפשר גם להוסיף כאן מראש.
-    </p>
-    <div id="categoriesContainer"></div>
-  </details>
+  <div class="layout">
+    <nav class="side" aria-label="חלקי ההגדרות">
+      <a href="#sec-cities" class="active">🏙 ערים והתחברות</a>
+      <a href="#sec-sources">📊 מקורות תקציב</a>
+      <a href="#sec-balances">💰 יתרות</a>
+      <a href="#sec-mappings">🔁 מיפוי ערכים</a>
+      <a href="#sec-categories">🏷 קטגוריות</a>
+      <a href="#sec-general">⚙ כללי ופאנל קלאסי</a>
+      <a href="#sec-backup">💾 גיבוי ושחזור</a>
+    </nav>
 
-  <details class="card">
-    <summary>רשימות מקורות תקציב (לפי עדיפות)</summary>
-    <p class="hint">
-      לכל צירוף של עיר + תקציב, סדר את מקורות התקציב לניצול. הראשון ינוצל קודם, וכשייגמר
-      המערכת תעבור לבא אחריו. שורה בקובץ שהצירוף שלה לא הוגדר כאן תיכשל (לא תמולא) עד שתגדיר
-      אותו. הוסף / הסר / שנה סדר ואז "שמור" לכל צירוף.
-    </p>
-    <button class="btn" id="refreshBudgetSourcesBtn">רענן</button>
-    <div id="budgetSourceListsContainer"></div>
-  </details>
+    <main class="content">
+      <section class="card" id="sec-cities">
+        <div class="card-head">
+          <div>
+            <h2>ערים ות.ז. התחברות</h2>
+            <p class="hint">לכל עיר: ת.ז. וסיסמה שבהם מתחברים לאתר. הסיסמאות נשמרות במחשב הזה בלבד (לא מסונכרנות), ומשמשות להתחברות עם קוד SMS במסך הערים.</p>
+          </div>
+          <button class="btn" id="addCityBtn" type="button">＋ הוסף עיר</button>
+        </div>
+        <div class="city-head-row" aria-hidden="true"><span>שם עיר</span><span>ת.ז. התחברות</span><span>סיסמה</span><span></span></div>
+        <div id="citiesContainer"></div>
+      </section>
 
-  <details class="card">
-    <summary>יתרות מקורות תקציב</summary>
-    <p class="hint">
-      היתרות שנקראו מטבלת הסעיפים בדף הבית (או שעודכנו כאן ידנית). משמשות לחלוקת הסכומים
-      בין המקורות בעת טעינת קובץ. עדכון ערך נשמר מיד.
-    </p>
-    <div id="budgetBalancesContainer"></div>
-  </details>
+      <section class="card" id="sec-sources">
+        <div class="card-head">
+          <div>
+            <h2>רשימות מקורות תקציב (לפי עדיפות)</h2>
+            <p class="hint">לכל צירוף של עיר ותקציב: סדר ניצול המקורות. הראשון מנוצל קודם, וכשנגמר עוברים לבא אחריו. שורה שהצירוף שלה לא הוגדר כאן לא תישלח עד שיוגדר. כל צירוף נשמר בכפתור "שמור" שלו.</p>
+          </div>
+          <button class="btn" id="refreshBudgetSourcesBtn" type="button">↻ רענן</button>
+        </div>
+        <div id="budgetSourceListsContainer"></div>
+      </section>
 
-  <details class="card">
-    <summary>מיפוי ערכים (Excel → אתר)</summary>
-    <p class="hint">מיפויים נשמרים אוטומטית כשהמפעיל בוחר ערך, וניתן לערוך כאן.</p>
-    <button class="btn" id="refreshMappingsBtn">רענן</button>
-    <table class="mappings-table">
-      <thead>
-        <tr>
-          <th>סוג</th>
-          <th>ערך אקסל</th>
-          <th>ערך באתר</th>
-          <th>מזהה / סלקטור</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody id="mappingsBody"></tbody>
-    </table>
-  </details>
+      <section class="card" id="sec-balances">
+        <div class="card-head">
+          <div>
+            <h2>יתרות מקורות תקציב</h2>
+            <p class="hint">היתרות האחרונות שנקראו מהאתר בפאנל הקלאסי (או שעודכנו כאן ידנית). במסך הערים לכל עיר יש יתרות משלה. שינוי ערך נשמר מיד.</p>
+          </div>
+        </div>
+        <div id="budgetBalancesContainer"></div>
+      </section>
 
-  <div class="actions">
-    <button class="btn primary" id="saveBtn">שמור הגדרות</button>
-    <span id="saveStatus"></span>
+      <section class="card" id="sec-mappings">
+        <div class="card-head">
+          <div>
+            <h2>מיפוי ערכים (אקסל ← אתר)</h2>
+            <p class="hint">נשמרים אוטומטית כשעונים על שאלת מיפוי, ואפשר לערוך אותם כאן.</p>
+          </div>
+          <div class="head-tools">
+            <input type="search" id="mappingsFilter" placeholder="סינון…" aria-label="סינון מיפויים" />
+            <button class="btn" id="refreshMappingsBtn" type="button">↻ רענן</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="mappings-table">
+            <thead>
+              <tr>
+                <th>סוג</th>
+                <th>ערך באקסל</th>
+                <th>ערך באתר</th>
+                <th>מזהה / סלקטור</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="mappingsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" id="sec-categories">
+        <div class="card-head">
+          <div>
+            <h2>קטגוריות (רשימות בחירה)</h2>
+            <p class="hint">הערכים שמוצעים כשמופיע ערך לא מוכר באקסל. פריט ומקור תקציב מתחילים ריקים ומתמלאים בכל פעם שנבחר להם ערך חדש. אפשר גם להוסיף כאן מראש.</p>
+          </div>
+        </div>
+        <div id="categoriesContainer" class="categories"></div>
+      </section>
+
+      <section class="card" id="sec-general">
+        <div class="card-head">
+          <div>
+            <h2>כללי ופאנל קלאסי</h2>
+            <p class="hint">זמני ההמתנה משמשים רק את מילוי הטפסים על המסך בפאנל הקלאסי. ההזנה ברקע לא משתמשת בהם.</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <label class="field">כתובת האתר (לזיהוי)<input type="url" id="siteUrl" placeholder="https://..." /></label>
+          <label class="field">השהייה בין שדות (ms)<input type="number" id="fillDelayMs" value="400" min="0" max="2000" /></label>
+          <label class="field">המתנה אחרי חיפוש ת.ז. (ms)<input type="number" id="idLookupWaitMs" value="12000" min="500" max="30000" /></label>
+          <label class="field">המתנה אחרי שדה חיפוש (ms)<input type="number" id="searchWaitMs" value="3000" min="500" max="30000" /></label>
+          <label class="field">המתנה מרבית למעבר בין דפים (ms)<input type="number" id="pageWaitMs" value="20000" min="2000" max="60000" /></label>
+        </div>
+      </section>
+
+      <section class="card" id="sec-backup">
+        <div class="card-head">
+          <div>
+            <h2>גיבוי ושחזור</h2>
+            <p class="hint">שמירת הערים וההגדרות הכלליות לקובץ JSON וטעינתן חזרה, למשל במחשב אחר או כגיבוי.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="exportSettingsBtn" type="button">⬇ הורד הגדרות (JSON)</button>
+          <label class="btn" for="importSettingsInput">⬆ העלה הגדרות (JSON)</label>
+          <input type="file" id="importSettingsInput" accept=".json" hidden />
+        </div>
+      </section>
+    </main>
   </div>
+
+  <footer class="savebar">
+    <span id="saveStatus" aria-live="polite"></span>
+    <span class="muted small">הערים, הסיסמאות וההגדרות הכלליות נשמרים בכפתור הזה</span>
+    <button class="btn btn-primary primary" id="saveBtn" type="button">שמור הגדרות</button>
+  </footer>
 
   <script type="module" src="options.js"></script>
 </body>
