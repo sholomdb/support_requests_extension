@@ -38,7 +38,7 @@ import {
   RECON_STATUS_LABELS,
 } from '../shared/reconcile.js';
 import { canPickFileHandle, pickExcelFileHandle, saveFileHandle, loadFileHandle, ensureReadPermission } from '../shared/file-handle.js';
-import { toDirectInput, todayISO, stepOfStage, directSkipReason } from '../shared/ft-direct.js';
+import { toDirectInput, todayISO, stepOfStage, directSkipReason, requestGapMs } from '../shared/ft-direct.js';
 import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, listRewrite, isListCall, fromDateOf, elemUIDOf, parseListResponse } from '../shared/site-list.js';
 
 let settings = null;
@@ -1689,6 +1689,13 @@ async function runDirectFromCurrent() {
     log('בקשת עצירה…');
     return;
   }
+  const runId = `${Date.now()}-${Math.random()}`;
+  const claim = await chrome.runtime.sendMessage({ type: 'DIRECT_RUN_START', runId }).catch(() => null);
+  if (!claim?.ok) {
+    log('הזנה ברקע כבר רצה (בחלון אחר) – לא מתחיל ריצה נוספת במקביל');
+    await persistLog();
+    return;
+  }
   stopRequested = false;
   setAutomationRunning(true);
   btn.disabled = false;
@@ -1696,8 +1703,9 @@ async function runDirectFromCurrent() {
   const dateISO = todayISO();
   let sent = 0;
   let failed = 0;
+  let calledSite = false;
   try {
-    log('— הזנה ברקע: מתחיל —');
+    log('— הזנה ברקע: מתחיל (בקשה אחת בכל פעם, עם המתנה ביניהן) —');
     for (let i = session.currentIndex; i < session.requests.length; i++) {
       if (stopRequested) break;
       const req = session.requests[i];
@@ -1709,13 +1717,21 @@ async function runDirectFromCurrent() {
         log(`${who}: מדלג – ${skip}`);
         continue;
       }
+      // Pause between requests (never before the first), in short slices so ■ עצור still
+      // answers quickly.
+      if (calledSite) {
+        const until = Date.now() + requestGapMs();
+        while (Date.now() < until && !stopRequested) await sleep(500);
+        if (stopRequested) break;
+      }
+      calledSite = true;
       session.currentIndex = i;
       await setDirectState(req.requestId, { status: 'sending' });
       showCurrentRow();
 
       let res;
       try {
-        res = await chrome.runtime.sendMessage({ type: 'DIRECT_SUBMIT', input: toDirectInput(req, { dateISO }) });
+        res = await chrome.runtime.sendMessage({ type: 'DIRECT_SUBMIT', runId, input: toDirectInput(req, { dateISO }) });
       } catch (e) {
         res = { ok: false, stage: 'auth', submitted: false, error: e.message };
       }
@@ -1733,7 +1749,11 @@ async function runDirectFromCurrent() {
         await setDirectState(req.requestId, { status: unknown ? 'unknown' : 'failed', error: res.error });
         await setStepStatus(session, req.requestId, stepOfStage(res.stage), STEP_STATUS.FAILED);
         log(`${who}: ✗ ${res.error}${unknown ? ' – ייתכן שהבקשה כן נשמרה, בדוק ברשימת הבקשות' : ''}`);
-        // The site isn't logged in: every following request would fail the same way.
+        // The site isn't logged in, or it may be throttling us: stop rather than keep going.
+        if (res.blocked) {
+          log('⛔ האתר החזיר תשובה שנראית כמו הגבלת בקשות – הריצה נעצרה. המתן כמה דקות לפני שתמשיך');
+          break;
+        }
         if (res.stage === 'auth') break;
       }
       renderRowList();
@@ -1743,7 +1763,7 @@ async function runDirectFromCurrent() {
   } catch (err) {
     log(`שגיאה: ${err.message}`);
   } finally {
-    await chrome.runtime.sendMessage({ type: 'DIRECT_DONE' }).catch(() => {});
+    await chrome.runtime.sendMessage({ type: 'DIRECT_DONE', runId }).catch(() => {});
     stopRequested = false;
     setAutomationRunning(false);
     btn.disabled = false;

@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ftDirectSubmit, toDirectInput, todayISO, stepOfStage, directSkipReason } = await import('../extension/shared/ft-direct.js');
+const { ftDirectSubmit, toDirectInput, todayISO, stepOfStage, directSkipReason, requestGapMs } = await import('../extension/shared/ft-direct.js');
 
 // Shapes copied from the live site (2026-12-21 recordings), trimmed to what the flow reads.
 const LK = {
@@ -205,6 +205,38 @@ describe('ftDirectSubmit', () => {
     assert.equal(site.calls.length, 0);
   });
 
+  test('waits between calls, one call at a time', async () => {
+    const site = fakeSite();
+    const waits = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const realFetch = site.deps.fetch;
+    site.deps.fetch = async (...a) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        return await realFetch(...a);
+      } finally {
+        inFlight--;
+      }
+    };
+    site.deps.sleep = async (ms) => waits.push(ms);
+    const r = await ftDirectSubmit(toDirectInput(REQUEST, { dateISO: '2026-12-21' }), site.deps);
+    assert.equal(r.ok, true, r.error);
+    assert.equal(maxInFlight, 1);
+    assert.equal(waits.length, site.calls.length - 1); // before every call but the first
+    assert.ok(waits.every((ms) => ms >= 600 && ms <= 1500));
+  });
+
+  test('a throttling answer (429) stops the run and is flagged as blocked', async () => {
+    const site = fakeSite();
+    site.deps.fetch = async () => ({ status: 429, text: async () => 'Too Many Requests' });
+    const r = await ftDirectSubmit(toDirectInput(REQUEST, { dateISO: '2026-12-21' }), site.deps);
+    assert.equal(r.ok, false);
+    assert.equal(r.blocked, true);
+    assert.equal(r.submitted, false);
+  });
+
   test('is self-contained (it is injected into the site tab by its source text)', () => {
     const fn = new Function(`return (${ftDirectSubmit.toString()})`)();
     assert.equal(typeof fn, 'function');
@@ -214,6 +246,10 @@ describe('ftDirectSubmit', () => {
 describe('background-run helpers', () => {
   test('todayISO', () => {
     assert.equal(todayISO(new Date(2026, 11, 1)), '2026-12-01');
+  });
+  test('requestGapMs is 8-15 seconds', () => {
+    assert.equal(requestGapMs(() => 0), 8000);
+    assert.equal(requestGapMs(() => 1), 15000);
   });
   test('stepOfStage', () => {
     assert.equal(stepOfStage('mutav'), 1);

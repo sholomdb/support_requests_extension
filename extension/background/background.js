@@ -55,6 +55,19 @@ async function closeWorkerTab() {
   if (saved) await chrome.tabs.remove(saved).catch(() => {});
 }
 
+// One background run at a time, across every open side panel, and one request at a time
+// inside it: submits are chained, so even two callers can never hit the site in parallel.
+let submitChain = Promise.resolve();
+let activeRun = null; // { id, lastSeen }
+const RUN_STALE_MS = 3 * 60 * 1000;
+
+function claimRun(id) {
+  const now = Date.now();
+  if (activeRun && activeRun.id !== id && now - activeRun.lastSeen < RUN_STALE_MS) return false;
+  activeRun = { id, lastSeen: now };
+  return true;
+}
+
 async function directSubmit(input) {
   const tabId = await workerTab();
   let res;
@@ -79,13 +92,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
     return true;
   }
+  if (message.type === 'DIRECT_RUN_START') {
+    sendResponse({ ok: claimRun(message.runId) });
+    return false;
+  }
   if (message.type === 'DIRECT_SUBMIT') {
-    directSubmit(message.input).then(sendResponse, (e) =>
+    if (!claimRun(message.runId)) {
+      sendResponse({ ok: false, stage: 'auth', submitted: false, error: 'הזנה ברקע כבר רצה בחלון אחר' });
+      return false;
+    }
+    const job = submitChain.then(() => directSubmit(message.input));
+    submitChain = job.catch(() => {});
+    job.then(sendResponse, (e) =>
       sendResponse({ ok: false, stage: 'auth', submitted: false, error: e.message || String(e) }),
-    );
+    ).finally(() => {
+      if (activeRun?.id === message.runId) activeRun.lastSeen = Date.now();
+    });
     return true;
   }
   if (message.type === 'DIRECT_DONE') {
+    if (activeRun?.id === message.runId) activeRun = null;
     closeWorkerTab().then(() => sendResponse({ ok: true }));
     return true;
   }
