@@ -60,6 +60,21 @@ async function init() {
     if (file) await importSettingsFile(file);
     e.target.value = '';
   });
+  // Mapping table filter (by any text in the row).
+  document.getElementById('mappingsFilter')?.addEventListener('input', filterMappings);
+  // Side navigation: highlight the section in view.
+  const links = [...document.querySelectorAll('.side a')];
+  const spy = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        links.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#${e.target.id}`));
+      }
+    },
+    { rootMargin: '-90px 0px -60% 0px' },
+  );
+  document.querySelectorAll('main section[id]').forEach((sec) => spy.observe(sec));
+
   document.getElementById('refreshMappingsBtn').addEventListener('click', async () => {
     await renderCategories();
     await renderMappings();
@@ -248,10 +263,10 @@ function createCityRow(name, loginId, password) {
   const row = document.createElement('div');
   row.className = 'city-row';
   row.innerHTML = `
-    <label>שם עיר<input type="text" class="city-name" value="${escapeHtml(name)}" /></label>
-    <label>ת.ז. התחברות<input type="text" class="city-login" value="${escapeHtml(loginId)}" /></label>
-    <label>סיסמה<input type="password" class="city-password" value="${escapeHtml(password)}" autocomplete="off" /></label>
-    <button class="btn remove-city">✕</button>
+    <input type="text" class="city-name" aria-label="שם עיר" placeholder="שם עיר" value="${escapeHtml(name)}" />
+    <input type="text" class="city-login" aria-label="ת.ז. התחברות" placeholder="ת.ז." inputmode="numeric" value="${escapeHtml(loginId)}" />
+    <input type="password" class="city-password" aria-label="סיסמה" placeholder="סיסמה" value="${escapeHtml(password)}" autocomplete="off" />
+    <button class="btn remove-city" type="button" title="הסר עיר">✕</button>
   `;
   row.querySelector('.remove-city').addEventListener('click', () => row.remove());
   return row;
@@ -312,6 +327,14 @@ async function renderCategories() {
   }
 }
 
+function filterMappings() {
+  const q = (document.getElementById('mappingsFilter')?.value || '').trim().toLowerCase();
+  document.querySelectorAll('#mappingsBody tr').forEach((tr) => {
+    const text = (tr.textContent + ' ' + (tr.querySelector('input')?.value || '')).toLowerCase();
+    tr.hidden = Boolean(q) && !text.includes(q);
+  });
+}
+
 async function renderMappings() {
   const tbody = document.getElementById('mappingsBody');
   if (!tbody) return;
@@ -345,6 +368,7 @@ async function renderMappings() {
     tr.querySelector('.capture-map')?.addEventListener('click', () => captureItemSelector(row));
     tbody.appendChild(tr);
   });
+  filterMappings();
 }
 
 /** Arms a one-time click-to-capture on the active FormTitan tab, since each catalog
