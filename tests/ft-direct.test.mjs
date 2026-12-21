@@ -29,7 +29,7 @@ function catalogRow(name, id, priceRow, max = 5000) {
   };
 }
 
-function fakeSite({ existing = true, sources = null } = {}) {
+function fakeSite({ existing = true, sources = null, noSourceInfo = false } = {}) {
   const calls = [];
   const answer = (listKey, body) => {
     switch (listKey) {
@@ -52,6 +52,9 @@ function fakeSite({ existing = true, sources = null } = {}) {
           'view:e424#-#p298:e424:e72fa07b-6b14-4d4d-959b-f5e091a1a605': 39400,
         });
       case LK.sourceInfo:
+        // Like the real site: nothing at all for a household of 1.
+        if (body.data.list[LK.sourceInfo]['param#-#928448a6-015d-47f4-9549-e4c6555e292d'] === 1) return ok({});
+        if (noSourceInfo) return ok({});
         return ok({
           'pageParam#-#p298:24397142-fd45-415f-9b80-15fbf75e2d4a': 'a0RPLAN',
           'pageParam#-#p298:c67e4da7-9442-48aa-8591-e635458675ae': '0123TYPE',
@@ -203,6 +206,25 @@ describe('ftDirectSubmit', () => {
     const r = await ftDirectSubmit(toDirectInput(REQUEST, { dateISO: '2026-12-21' }), site.deps);
     assert.equal(r.stage, 'auth');
     assert.equal(site.calls.length, 0);
+  });
+
+  test('household of 1: source details are read again without the household size', async () => {
+    const site = fakeSite();
+    const r = await ftDirectSubmit(toDirectInput(REQUEST, { dateISO: '2026-12-21', dryRun: true }), site.deps);
+    assert.equal(r.ok, true, r.error);
+    const infos = site.calls.filter((c) => c.get === LK.sourceInfo);
+    assert.equal(infos.length, 2);
+    assert.equal(r.finalState['pageParam##p298:c67e4da7-9442-48aa-8591-e635458675ae'], '0123TYPE');
+    assert.equal(r.finalState['pageParam##p298:24397142-fd45-415f-9b80-15fbf75e2d4a'], 'a0RPLAN');
+  });
+
+  test('no source details at all: stops before writing anything', async () => {
+    const site = fakeSite({ noSourceInfo: true });
+    const r = await ftDirectSubmit(toDirectInput(REQUEST, { dateISO: '2026-12-21' }), site.deps);
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, 'source');
+    assert.equal(r.submitted, false);
+    assert.equal(site.calls.filter((c) => c.push).length, 0);
   });
 
   test('logged in via the extension: uses its saved tokens when the site tab has none', async () => {
