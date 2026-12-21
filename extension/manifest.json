@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "מזין בקשות סיוע",
   "description": "סיוע בהזנת בקשות סיוע מאקסל לאתר - עם מעקב יתרות לפי עיר",
-  "version": "1.40.2",
+  "version": "1.40.3",
   "permissions": ["storage", "unlimitedStorage", "activeTab", "scripting", "sidePanel", "tabs"],
   "host_permissions": ["https://ifcjil.formtitan.com/*"],
   "background": {

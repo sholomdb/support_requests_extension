@@ -2,7 +2,7 @@ import { ftDirectSubmit, ftReadBalances } from '../shared/ft-direct.js';
 import { ftPageFetch, ftFetchSvParams, ftCurrentSvParams } from '../shared/site-page.js';
 import { buildSmsRequest, buildVerifyRequest, parseVerifyResponse, HOME_URL } from '../shared/ft-login.js';
 import { checkCityIdentity, getAllCityAuth, saveCityAuth, getCityAuth } from '../shared/city-auth.js';
-import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, isListCall, buildListReplay } from '../shared/site-list.js';
+import { AID_LIST_URL, SEARCH_BUTTON, SEARCH_BUTTON_TEXT, isListCall, buildListReplay, elemUIDOf } from '../shared/site-list.js';
 
 const DASHBOARD_URL = chrome.runtime.getURL('dashboard/dashboard.html');
 
@@ -273,15 +273,31 @@ async function clickInTab(tabId, selector, text) {
  * tab with the recorder armed, clicks its search button and keeps the call the page sends
  * (with the page's own values, to swap for each city's). Needs the browser to be logged in to
  * the site (any city). */
-async function captureListTemplate() {
+async function captureListTemplate(auth) {
   let tabId = null;
+  let lastUrl = '';
+  let buttonFound = false;
+  const seen = new Set();
   try {
+    // The tab starts on the home page, so the city's login can be handed to the list page
+    // (sessionStorage is per tab + site) before it loads: the recorder gives it to the page's
+    // own calls when the page has no login of its own (the extension's login).
+    const tab = await chrome.tabs.create({ url: SITE_HOME, active: false });
+    tabId = tab.id;
+    await waitForTabComplete(tabId);
+    if (auth?.headers) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: (h) => sessionStorage.setItem('__ftListRecAuth', JSON.stringify(h)),
+        args: [{ kbgr8jmwl3r1ffbw3nilg: auth.headers.kbgr8jmwl3r1ffbw3nilg, tc4gftmj5twjryy3bxcbqs3n: auth.headers.tc4gftmj5twjryy3bxcbqs3n }],
+      });
+    }
     await chrome.scripting.unregisterContentScripts({ ids: [LIST_REC_ID] }).catch(() => {});
     await chrome.scripting.registerContentScripts([
       { id: LIST_REC_ID, matches: ['https://ifcjil.formtitan.com/*'], js: ['content/list-recorder.js'], runAt: 'document_start', allFrames: true, world: 'MAIN', persistAcrossSessions: false },
     ]);
-    const tab = await chrome.tabs.create({ url: AID_LIST_URL, active: false });
-    tabId = tab.id;
+    await chrome.tabs.update(tabId, { url: AID_LIST_URL });
     const until = Date.now() + LIST_TIMEOUT_MS;
     let clicks = 0;
     let lastClick = 0;
@@ -294,6 +310,7 @@ async function captureListTemplate() {
       } catch (e) {
         /* navigating */
       }
+      for (const e of entries) seen.add(elemUIDOf(e.requestBody) || String(e.url || '').split('/').slice(-2).join('/'));
       const call = entries.find(isListCall);
       if (call) {
         const svRes = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: ftCurrentSvParams });
@@ -303,13 +320,19 @@ async function captureListTemplate() {
         return { ok: true, template };
       }
       const t = await chrome.tabs.get(tabId).catch(() => null);
+      lastUrl = t?.url || lastUrl;
       const ready = t?.status === 'complete' && /Aid_list/i.test(t.url || '');
       if (ready && (clicks === 0 || (clicks === 1 && Date.now() - lastClick > 15000)) && (await clickInTab(tabId, SEARCH_BUTTON, SEARCH_BUTTON_TEXT))) {
         clicks++;
         lastClick = Date.now();
+        buttonFound = true;
       }
     }
-    return { ok: false, error: 'דף רשימת הבקשות באתר לא נטען – ודא שהדפדפן מחובר לאתר (בכל עיר) ונסה שוב' };
+    const page = lastUrl.replace('https://ifcjil.formtitan.com', '') || '?';
+    return {
+      ok: false,
+      error: `רשימת הבקשות לא נטענה מהאתר (דף: ${page}, כפתור "${SEARCH_BUTTON_TEXT}": ${buttonFound ? 'נלחץ' : 'לא נמצא'}, קריאות שנראו: ${[...seen].join(', ') || 'אין'})`,
+    };
   } catch (e) {
     return { ok: false, error: e.message };
   } finally {
@@ -319,12 +342,12 @@ async function captureListTemplate() {
 }
 
 let captureJob = null;
-async function listTemplate(fresh = false) {
+async function listTemplate(fresh = false, auth = null) {
   if (!fresh) {
     const { [LIST_TEMPLATE_KEY]: t } = await chrome.storage.local.get(LIST_TEMPLATE_KEY);
     if (t?.body) return { ok: true, template: t };
   }
-  if (!captureJob) captureJob = captureListTemplate().finally(() => (captureJob = null));
+  if (!captureJob) captureJob = captureListTemplate(auth).finally(() => (captureJob = null));
   return captureJob;
 }
 
@@ -334,7 +357,7 @@ async function cityList(city, fromDate) {
   const { auth, error } = await cityAuthOrError(city);
   if (error) return { ok: false, error };
   for (const fresh of [false, true]) {
-    const t = await listTemplate(fresh);
+    const t = await listTemplate(fresh, auth);
     if (!t.ok) return t;
     let body;
     try {
