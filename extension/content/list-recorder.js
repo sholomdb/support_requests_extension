@@ -27,6 +27,38 @@
     rewrite = null;
   }
 
+  // Multi-city mode: the city's login (token headers) for a page that has none of its own -
+  // the extension's login keeps its tokens in the extension, not in the site's localStorage,
+  // so the page's own calls would go out without them. Only ever set in the extension's own
+  // background tab.
+  const AUTH_KEY = '__ftListRecAuth';
+  let auth = null;
+  try {
+    auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
+  } catch (e) {
+    auth = null;
+  }
+  const TOKEN_A = 'kbgr8jmwl3r1ffbw3nilg';
+  const TOKEN_B = 'tc4gftmj5twjryy3bxcbqs3n';
+  if (auth && auth[TOKEN_A] && auth[TOKEN_B]) {
+    // The site keeps each token under an obfuscated key as long as its header name.
+    const origGetItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      const v = origGetItem.call(this, key);
+      if (v == null && this === window.localStorage && typeof key === 'string') {
+        if (key.length === TOKEN_A.length) return auth[TOKEN_A];
+        if (key.length === TOKEN_B.length) return auth[TOKEN_B];
+      }
+      return v;
+    };
+  }
+  const withAuthHeaders = (headers) => {
+    if (!auth) return headers;
+    const h = new Headers(headers || {});
+    for (const k of [TOKEN_A, TOKEN_B]) if (!h.get(k) && auth[k]) h.set(k, auth[k]);
+    return h;
+  };
+
   const rewriteBody = (body) => {
     if (!rewrite || typeof body !== 'string' || !body.includes(`"${rewrite.elemUID}"`)) return body;
     let json;
@@ -92,6 +124,7 @@
       const body = rewriteBody(init.body);
       if (body !== init.body) args = [input, { ...init, body }];
     }
+    if (auth) args = [args[0], { ...(args[1] || {}), headers: withAuthHeaders(args[1]?.headers || (typeof input === 'object' ? input.headers : undefined)) }];
     const requestBody = await bodyToText(args[1]?.body);
     const res = await origFetch.apply(this, args);
     const ctype = res.headers.get('content-type') || '';
@@ -112,8 +145,16 @@
     this.__ftListRec = isSiteCall(url) ? { method: String(method).toUpperCase(), url: new URL(url, location.href).href } : null;
     return origOpen.apply(this, arguments);
   };
+  const origSetHeader = XHR.setRequestHeader;
+  XHR.setRequestHeader = function (name, value) {
+    (this.__ftSetHeaders = this.__ftSetHeaders || new Set()).add(String(name).toLowerCase());
+    return origSetHeader.apply(this, arguments);
+  };
   XHR.send = function (body) {
     const rec = this.__ftListRec;
+    if (rec && auth) {
+      for (const k of [TOKEN_A, TOKEN_B]) if (auth[k] && !this.__ftSetHeaders?.has(k)) origSetHeader.call(this, k, auth[k]);
+    }
     if (rec) {
       body = rewriteBody(body);
       const bodyText = bodyToText(body);
@@ -143,9 +184,11 @@
       if (window.fetch === wrappedFetch) window.fetch = origFetch;
       XHR.open = origOpen;
       XHR.send = origSend;
+      XHR.setRequestHeader = origSetHeader;
       entries.length = 0;
       try {
         sessionStorage.removeItem(REWRITE_KEY);
+        sessionStorage.removeItem(AUTH_KEY);
       } catch (e) {}
       delete window.__ftListRec;
     },
