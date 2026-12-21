@@ -1,5 +1,5 @@
 import { parseExcelBuffer } from '../shared/excel-parser.js';
-import { loadSettings, findCityLoginId, SITE } from '../shared/config.js';
+import { loadSettings, findCityLoginId, SITE, BUDGET_LABELS } from '../shared/config.js';
 import {
   getSession,
   saveSession,
@@ -1356,6 +1356,20 @@ async function captureBalances(attempts = 1) {
  * home page (taking the open site tab there first if it's on another page of the site).
  * Without an open, logged-in site tab the last balances read are used. */
 async function readBalancesOnLoad() {
+  // First choice: the site's API, from a background site tab - works whatever page the
+  // site tab is on, and with the extension's own login.
+  const api = await chrome.runtime
+    .sendMessage({ type: 'READ_BALANCES', input: { budgetLabels: Object.values(BUDGET_LABELS), dateISO: todayISO() } })
+    .catch((e) => ({ ok: false, error: e.message }));
+  if (api?.ok) {
+    await saveBudgetSourceRemaining(api.remaining);
+    log(`נקראו ${Object.keys(api.remaining).length} יתרות מקורות תקציב מהאתר`);
+    return;
+  }
+  if (api?.blocked) {
+    log(`⚠ יתרות המקורות לא נקראו (${api.error}) – משתמש ביתרות הקודמות`);
+    return;
+  }
   try {
     const tab = await getFormTitanTab();
     if (!tab?.id) {

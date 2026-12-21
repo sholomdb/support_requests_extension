@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ftDirectSubmit, toDirectInput, todayISO, stepOfStage, directSkipReason, requestGapMs } = await import('../extension/shared/ft-direct.js');
+const { ftDirectSubmit, ftReadBalances, toDirectInput, todayISO, stepOfStage, directSkipReason, requestGapMs } = await import('../extension/shared/ft-direct.js');
 
 // Shapes copied from the live site (2026-12-21 recordings), trimmed to what the flow reads.
 const LK = {
@@ -299,5 +299,54 @@ describe('background-run helpers', () => {
     assert.match(directSkipReason({ direct: { status: 'done' } }, base), /כבר/);
     assert.match(directSkipReason({}, { isDone: false, fillable: false }), /תיקון/);
     assert.match(directSkipReason({ outOfBudget: true }, base), /תקציב/);
+  });
+});
+
+describe('ftReadBalances', () => {
+  const lsWith = (store) => ({ get length() { return Object.keys(store).length; }, key: (i) => Object.keys(store)[i], getItem: (k) => store[k] });
+  const doc = { getElementById: () => ({ textContent: JSON.stringify({ svParams: { 'ec14481b-095b-44b8-875c-69e87aa34b2f': 'a123ACCOUNT' } }) }) };
+  const SK = 'view:e424#-#p298:e424:';
+
+  test('reads each budget one call at a time and keys balances by the normalized source name', async () => {
+    const budgets = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetch = async (url, init) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      const list = JSON.parse(init.body).data.list['f6ca8166-9ce6-4fe7-b08d-67e39d9a4434'];
+      const budget = list['param#-#fb183616-3946-40fb-a13b-326aa080fd42'];
+      budgets.push(budget);
+      const data = budget === 'שלמ'
+        ? { [SK + 'text']: ['שלמ יתד  2026', 'שלמ קהילה 2026'], [SK + 'e72fa07b-6b14-4d4d-959b-f5e091a1a605']: [53, 1] }
+        : budget === 'ניצולי שואה' ? { [SK + 'text']: 'ניצולי שואה 2026', [SK + 'e72fa07b-6b14-4d4d-959b-f5e091a1a605']: 7 } : {};
+      return { status: 200, text: async () => JSON.stringify({ status: 'success', data }) };
+    };
+    const waits = [];
+    const r = await ftReadBalances(
+      { budgetLabels: ['ניצולי שואה', 'של"מ', 'בתי משפט קהילתיים'], dateISO: '2026-12-21' },
+      { fetch, localStorage: lsWith({ ['k'.repeat(21)]: 'a'.repeat(704), ['q'.repeat(22)]: 'b'.repeat(704) }), document: doc, sleep: async (ms) => waits.push(ms) },
+    );
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.remaining, { 'ניצולי שואה 2026': 7, 'שלמ יתד 2026': 53, 'שלמ קהילה 2026': 1 });
+    assert.deepEqual(budgets, ['ניצולי שואה', 'שלמ', 'בתי משפט קהילתיים']);
+    assert.equal(maxInFlight, 1);
+    assert.equal(waits.length, 2);
+  });
+
+  test('uses the extension login tokens when the site has none, and fails cleanly without any', async () => {
+    const fetch = async () => ({ status: 200, text: async () => JSON.stringify({ status: 'success', data: { [SK + 'text']: 'x', [SK + 'e72fa07b-6b14-4d4d-959b-f5e091a1a605']: 5 } }) });
+    const deps = { fetch, localStorage: lsWith({}), document: doc };
+    const none = await ftReadBalances({ budgetLabels: ['a'] }, deps);
+    assert.equal(none.ok, false);
+    const fb = await ftReadBalances({ budgetLabels: ['a'], fallbackAuthHeaders: { kbgr8jmwl3r1ffbw3nilg: 'A', tc4gftmj5twjryy3bxcbqs3n: 'B' } }, deps);
+    assert.deepEqual(fb.remaining, { x: 5 });
+  });
+
+  test('is self-contained (runs in the page via executeScript)', () => {
+    const src = ftReadBalances.toString();
+    assert.doesNotMatch(src, /\b(toDirectInput|todayISO|requestGapMs|ftDirectSubmit)\b/);
   });
 });

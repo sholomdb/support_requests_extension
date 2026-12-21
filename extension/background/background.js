@@ -1,4 +1,4 @@
-import { ftDirectSubmit } from '../shared/ft-direct.js';
+import { ftDirectSubmit, ftReadBalances } from '../shared/ft-direct.js';
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -88,7 +88,29 @@ async function directSubmit(input) {
   return res?.result || { ok: false, stage: 'auth', submitted: false, error: 'לא התקבלה תשובה מלשונית האתר' };
 }
 
+/** Reads every source balance through the site's API, from the worker tab. Queued behind
+ * any submit in progress, so the site never sees two calls at once. */
+async function readBalances(input) {
+  const tabId = await workerTab();
+  const { ftAuth } = await chrome.storage.local.get('ftAuth');
+  if (ftAuth?.headers) input = { ...input, fallbackAuthHeaders: ftAuth.headers };
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: ftReadBalances, args: [input] });
+    return res?.result || { ok: false, remaining: {}, error: 'לא התקבלה תשובה מלשונית האתר' };
+  } catch (e) {
+    return { ok: false, remaining: {}, error: `לשונית האתר ברקע לא נטענה (${e.message})` };
+  } finally {
+    if (!activeRun) await closeWorkerTab();
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.type === 'READ_BALANCES') {
+    const job = submitChain.then(() => readBalances(message.input));
+    submitChain = job.catch(() => {});
+    job.then(sendResponse, (e) => sendResponse({ ok: false, remaining: {}, error: e.message || String(e) }));
+    return true;
+  }
   if (message.type === 'GET_ACTIVE_TAB') {
     chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       sendResponse({ tabId: tab?.id, url: tab?.url });
