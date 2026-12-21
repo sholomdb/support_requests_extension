@@ -70,6 +70,9 @@ function claimRun(id) {
 
 async function directSubmit(input) {
   const tabId = await workerTab();
+  // Tokens from the extension's own login, used when the site tab has none of its own.
+  const { ftAuth } = await chrome.storage.local.get('ftAuth');
+  if (ftAuth?.headers) input = { ...input, fallbackAuthHeaders: ftAuth.headers };
   let res;
   try {
     [res] = await chrome.scripting.executeScript({
