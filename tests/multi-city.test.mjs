@@ -133,3 +133,13 @@ describe('workspace', () => {
     assert.equal(out[0].direct.status, 'unknown');
   });
 });
+
+describe('address without commas', async () => {
+  const { addressText } = await import('../extension/shared/pipeline.js');
+  test('drops a trailing city and replaces other commas', () => {
+    assert.equal(addressText('מבוא הדס, בית אל', { city: 'בית אל' }), 'מבוא הדס');
+    assert.equal(addressText('הרצל 5, דירה 3', { city: 'בית אל' }), 'הרצל 5 דירה 3');
+    assert.equal(addressText('ארץ חמדה 26', { city: 'בית אל' }), 'ארץ חמדה 26');
+    assert.equal(addressText('', {}), '');
+  });
+});
